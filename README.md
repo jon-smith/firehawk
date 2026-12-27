@@ -9,6 +9,15 @@ Planned capabilities:
 - REST APIs and WebSocket subscriptions with projections and reconnect recovery.
 - Generated TypeScript and Rust/WASM clients, plus OpenAPI documentation.
 
-Firehawk is in early design; no framework implementation or build commands are available yet. The initial deployment target is a single server process, with room for future multi-process support.
+Firehawk is in early design. The initial deployment target is a single server process, with room for future multi-process support.
+
+The Cargo workspace starts with an empty library in `crates/firehawk`. Rustup installs the pinned toolchain, Clippy, and rustfmt automatically.
+
+```sh
+cargo build --workspace --all-targets --all-features --locked
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --all-features --locked
+```
 
 See [AGENTS.md](AGENTS.md) for development conventions.

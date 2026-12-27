@@ -1,0 +1,10 @@
+[package]
+name = "firehawk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "A schema-first, real-time application framework."
+publish = false
+
+[lints]
+workspace = true
