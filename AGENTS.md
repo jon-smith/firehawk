@@ -8,6 +8,6 @@
 - Prefer a functional style: immutable data, explicit inputs and outputs, pure transformations, and side effects at boundaries. Use straightforward Rust when it reads better than iterator chains or abstractions.
 - Use the type system to enforce constraints and make invalid states unrepresentable. Prefer domain types and enums to loosely related flags or unchecked primitives.
 - Add tests where they protect key behaviour, subtle invariants, or likely regressions. Minimise unit tests that merely mirror implementation; prefer focused integration tests for cross-component guarantees.
-- Use `expect` only in tests. Do not introduce other panic paths; use checked operations and return errors. Test assertions remain appropriate for verifying behaviour.
+- Avoid panic paths; use checked operations and return errors.
 - Keep changes focused. Run relevant formatting, linting, and tests when available.
 - Distinguish agreed architectural decisions from proposals. Consult the project planning before architectural changes; do not treat illustrative APIs or suggested dependencies as settled decisions.
