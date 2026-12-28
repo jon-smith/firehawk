@@ -1,0 +1,125 @@
+use std::{fmt, num::NonZeroU64, time::SystemTime};
+
+use crate::ValidationError;
+
+/// Contains at least one character; whitespace is preserved and counts as non-empty.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct NonEmptyString(String);
+
+impl NonEmptyString {
+    pub fn new(value: impl Into<String>) -> Result<Self, ValidationError> {
+        let value = value.into();
+        if value.is_empty() {
+            Err(ValidationError("must not be empty".into()))
+        } else {
+            Ok(Self(value))
+        }
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    #[must_use]
+    pub fn into_string(self) -> String {
+        self.0
+    }
+}
+
+impl fmt::Display for NonEmptyString {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct Revision(NonZeroU64);
+
+impl Revision {
+    pub const INITIAL: Self = Self(NonZeroU64::MIN);
+
+    #[must_use]
+    pub const fn new(value: NonZeroU64) -> Self {
+        Self(value)
+    }
+
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0.get()
+    }
+
+    /// Returns `None` when the revision space is exhausted.
+    #[must_use]
+    pub const fn checked_next(self) -> Option<Self> {
+        match self.0.checked_add(1) {
+            Some(value) => Some(Self(value)),
+            None => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Patch<T> {
+    #[default]
+    Unchanged,
+    Set(T),
+}
+
+impl<T> Patch<T> {
+    #[must_use]
+    pub fn apply(self, current: T) -> T {
+        match self {
+            Self::Unchanged => current,
+            Self::Set(value) => value,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Metadata {
+    pub created_at: SystemTime,
+    pub updated_at: SystemTime,
+    pub revision: Revision,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Record<Id, Data> {
+    pub id: Id,
+    pub data: Data,
+    pub metadata: Metadata,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NonEmptyString, NonZeroU64, Patch, Revision};
+
+    #[test]
+    fn non_empty_strings_reject_empty_values_without_trimming() {
+        assert!(NonEmptyString::new("").is_err());
+        assert_eq!(
+            NonEmptyString::new("Mochi").expect("name").as_str(),
+            "Mochi"
+        );
+        assert_eq!(
+            NonEmptyString::new("猫")
+                .expect("unicode name")
+                .into_string(),
+            "猫"
+        );
+        assert_eq!(NonEmptyString::new(" ").expect("whitespace").as_str(), " ");
+    }
+
+    #[test]
+    fn nullable_patches_distinguish_omission_clear_and_set() {
+        assert_eq!(Patch::Unchanged.apply(Some(1)), Some(1));
+        assert_eq!(Patch::Set(None).apply(Some(1)), None);
+        assert_eq!(Patch::Set(Some(2)).apply(Some(1)), Some(2));
+    }
+
+    #[test]
+    fn revisions_never_wrap() {
+        assert_eq!(Revision::INITIAL.checked_next().map(Revision::get), Some(2));
+        assert_eq!(Revision::new(NonZeroU64::MAX).checked_next(), None);
+    }
+}
