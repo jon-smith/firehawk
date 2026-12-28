@@ -1,6 +1,6 @@
 mod support;
 
-use support::ready;
+use support::{AllowAll, ready};
 
 use std::{
     convert::Infallible,
@@ -175,7 +175,8 @@ fn validation_rejects_single_and_bulk_writes_before_storage() {
     use TestWritePolicy::{Allow, Reject};
 
     let storage = StorageSpy::default();
-    let engine = ServiceEngine::<ValidationFixture, _>::new(storage.clone());
+    let engine = ServiceEngine::<ValidationFixture, _, _>::new(storage.clone(), AllowAll);
+    let engine = engine.with_context(&());
     assert!(matches!(
         ready(engine.create(Reject)),
         Err(Error::Validation(_))
@@ -210,6 +211,33 @@ fn validation_rejects_single_and_bulk_writes_before_storage() {
             },
         ])),
         Err(AtomicError::Validation { index: 1, .. })
+    ));
+    assert_eq!(storage.calls.load(Ordering::Relaxed), 0);
+}
+
+struct RequiresExisting;
+
+impl firehawk::Policy<ValidationFixture> for RequiresExisting {
+    type Context = ();
+    const UPDATE_STATE: firehawk::StateRequirement = firehawk::StateRequirement::Existing;
+    const PATCH_STATE: firehawk::StateRequirement = firehawk::StateRequirement::Existing;
+}
+
+#[test]
+fn invalid_inputs_are_rejected_before_existing_state_is_read() {
+    let storage = StorageSpy::default();
+    let engine = ServiceEngine::<ValidationFixture, _, _>::new(storage.clone(), RequiresExisting);
+    let request = engine.with_context(&());
+    assert!(matches!(
+        ready(request.update((), TestWritePolicy::Reject)),
+        Err(Error::Validation(_))
+    ));
+    assert!(matches!(
+        ready(request.patch_many(vec![
+            ((), TestWritePolicy::Allow),
+            ((), TestWritePolicy::Reject)
+        ])),
+        Err(BatchError::Validation { index: 1, .. })
     ));
     assert_eq!(storage.calls.load(Ordering::Relaxed), 0);
 }

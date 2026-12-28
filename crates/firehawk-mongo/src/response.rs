@@ -152,7 +152,7 @@ where
         let query = self
             .collection
             .find(ids_filter(ids))
-            .projection(doc! { "_meta.revision": 1 });
+            .projection(doc! { "_meta.revision": 1, "_meta.incarnation": 1 });
         let documents: Vec<Document> = if let Some(session) = session {
             query
                 .session(&mut *session)

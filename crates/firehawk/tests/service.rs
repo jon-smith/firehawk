@@ -1,6 +1,6 @@
 mod support;
 
-use support::ready;
+use support::{AllowAll, ready};
 
 use std::{
     collections::{BTreeMap, btree_map::Entry},
@@ -15,15 +15,15 @@ use std::{
 };
 
 use firehawk::{
-    BatchError, BatchOutcome, BatchResult, CreateManyStorage, CreateStorage, Error, Metadata,
-    NonEmptyString, Page, Patch, PatchManyStorage, PatchStorage, Query, Record, RemoveManyStorage,
-    RemoveStorage, Revision, Service, ServiceEngine, ServicePage, ServiceReceipt, ServiceRecord,
-    Storage, UpdateManyStorage, UpdateStorage, WriteTarget,
+    BatchError, BatchOutcome, BatchResult, CreateManyStorage, CreateStorage, Error, Incarnation,
+    Metadata, NonEmptyString, Page, Patch, PatchManyStorage, PatchStorage, Query, Record,
+    RemoveManyStorage, RemoveStorage, Revision, Service, ServiceEngine, ServicePage,
+    ServiceReceipt, ServiceRecord, Storage, UpdateManyStorage, UpdateStorage, WriteTarget,
 };
 
 struct Cats;
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 struct CatId(u64);
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -117,6 +117,7 @@ impl Storage<Cats> for Memory {
         &self,
         ids: Vec<CatId>,
     ) -> impl Future<Output = BatchResult<ServiceRecord<Cats>, io::Error>> + Send {
+        self.reads.fetch_add(1, Ordering::Relaxed);
         immediate(self.batch(ids, |records, id| {
             records.get(&id).cloned().ok_or(Error::NotFound)
         }))
@@ -152,6 +153,7 @@ fn insert_record(records: &mut Records, input: CreateCat) -> Result<ServiceRecor
                 id: input.id,
                 data: input.data,
                 metadata: Metadata {
+                    incarnation: Incarnation::generate(),
                     created_at: SystemTime::UNIX_EPOCH,
                     updated_at: SystemTime::UNIX_EPOCH,
                     revision: Revision::INITIAL,
@@ -169,7 +171,7 @@ fn patch_record(
     let record = records
         .get_mut(&target.id)
         .ok_or_else(|| missing_target(target))?;
-    check_revision(target, record.metadata.revision)?;
+    check_revision(target, record.metadata)?;
     let revision = record
         .metadata
         .revision
@@ -182,16 +184,23 @@ fn patch_record(
     Ok(record.clone())
 }
 
-fn check_revision(target: &WriteTarget<CatId>, actual: Revision) -> Result<()> {
-    match target.expected_revision {
-        Some(expected) if expected != actual => Err(Error::Conflict { expected }),
+fn check_revision(target: &WriteTarget<CatId>, actual: Metadata) -> Result<()> {
+    match target.expected_revision() {
+        Some(expected)
+            if expected != actual.revision
+                || target
+                    .expected_incarnation()
+                    .is_some_and(|incarnation| incarnation != actual.incarnation) =>
+        {
+            Err(Error::Conflict { expected })
+        }
         _ => Ok(()),
     }
 }
 
 fn missing_target(target: &WriteTarget<CatId>) -> Error<io::Error> {
     target
-        .expected_revision
+        .expected_revision()
         .map_or(Error::NotFound, |expected| Error::Conflict { expected })
 }
 
@@ -202,7 +211,7 @@ fn remove_record(
     let record = records
         .get(&target.id)
         .ok_or_else(|| missing_target(target))?;
-    check_revision(target, record.metadata.revision)?;
+    check_revision(target, record.metadata)?;
     records.remove(&target.id).ok_or(Error::NotFound)
 }
 
@@ -323,7 +332,8 @@ fn cat(id: u64, cat_name: &str) -> CreateCat {
 #[test]
 fn mutations_preserve_immutable_fields_without_engine_reads() {
     let storage = Memory::default();
-    let engine = ServiceEngine::<Cats, _>::new(storage.clone());
+    let engine = ServiceEngine::<Cats, _, _>::new(storage.clone(), AllowAll);
+    let engine = engine.with_context(&());
     let created = ready(engine.create(cat(1, "Mochi"))).expect("create");
     let updated = ready(engine.update(created.id, name("Sir Mochi"))).expect("update");
     let patched =
@@ -347,7 +357,8 @@ fn mutations_preserve_immutable_fields_without_engine_reads() {
 #[test]
 fn native_batches_preserve_partial_outcomes_and_input_order() {
     let storage = Memory::default();
-    let engine = ServiceEngine::<Cats, _>::new(storage.clone());
+    let engine = ServiceEngine::<Cats, _, _>::new(storage.clone(), AllowAll);
+    let engine = engine.with_context(&());
     let created = ready(engine.create_many(vec![
         cat(1, "Mochi"),
         cat(1, "Impostor Mochi"),
@@ -381,7 +392,8 @@ fn native_batches_preserve_partial_outcomes_and_input_order() {
 
 #[test]
 fn conditional_targets_are_preserved_for_native_batch_calls() {
-    let engine = ServiceEngine::<Cats, _>::new(Memory::default());
+    let engine = ServiceEngine::<Cats, _, _>::new(Memory::default(), AllowAll);
+    let engine = engine.with_context(&());
     let created = ready(engine.create(cat(1, "Mochi"))).expect("create");
     let future_revision = created
         .metadata
@@ -418,7 +430,8 @@ fn interrupted_batches_retain_progress_and_distinguish_unknown_from_unattempted(
         lose_acknowledgement_at: Some(2),
         ..Memory::default()
     };
-    let engine = ServiceEngine::<Cats, _>::new(storage);
+    let engine = ServiceEngine::<Cats, _, _>::new(storage, AllowAll);
+    let engine = engine.with_context(&());
     let failure = ready(engine.create_many(vec![
         cat(1, "Mochi"),
         cat(1, "Impostor Mochi"),
@@ -447,7 +460,8 @@ fn interrupted_batches_retain_progress_and_distinguish_unknown_from_unattempted(
 
 #[test]
 fn typed_queries_continue_without_repeating_the_previous_page() {
-    let engine = ServiceEngine::<Cats, _>::new(Memory::default());
+    let engine = ServiceEngine::<Cats, _, _>::new(Memory::default(), AllowAll);
+    let engine = engine.with_context(&());
     ready(engine.create_many(vec![cat(1, "Mochi"), cat(2, "Miso")])).expect("batch");
     let first = ready(engine.find(Query {
         filter: Some(7),
@@ -467,3 +481,6 @@ fn typed_queries_continue_without_repeating_the_previous_page() {
     assert!(matches!(second.items.as_slice(), [record] if record.id == CatId(2)));
     assert_eq!(second.next, None);
 }
+
+#[path = "service/policy.rs"]
+mod policies;

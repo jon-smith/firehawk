@@ -1,3 +1,7 @@
+#[path = "../../firehawk/tests/support/policy.rs"]
+mod policy;
+use policy::AllowAll;
+
 use std::{error::Error as StdError, num::NonZeroUsize, time::SystemTime};
 
 use firehawk::{
@@ -95,7 +99,8 @@ fn cat(name: &str) -> Result<Cat> {
 #[ignore = "requires FIREHAWK_MONGODB_URI pointing to an isolated MongoDB instance"]
 async fn mutations_generate_ids_and_preserve_framework_and_immutable_fields() -> Result<()> {
     let database = database().await?;
-    let engine = ServiceEngine::<Cats, _>::new(MongoStorage::new(&database).await?);
+    let engine = ServiceEngine::<Cats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let engine = engine.with_context(&());
     let created = engine.create(cat("Mochi")?).await?;
     assert_eq!(
         uuid::Uuid::parse_str(created.id.0.as_str())?.get_version_num(),
@@ -167,7 +172,8 @@ async fn mutations_generate_ids_and_preserve_framework_and_immutable_fields() ->
 async fn concurrent_revision_conditions_allow_only_one_writer_and_reject_stale_deletes()
 -> Result<()> {
     let database = database().await?;
-    let engine = ServiceEngine::<Cats, _>::new(MongoStorage::new(&database).await?);
+    let engine = ServiceEngine::<Cats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let engine = engine.with_context(&());
     let created = engine.create(cat("Mochi")?).await?;
     let target = WriteTarget::at_revision(created.id.clone(), created.metadata.revision);
     let (first, second) = tokio::join!(
@@ -231,7 +237,8 @@ async fn native_batch_creates_keep_successes_and_duplicate_constraint_failures_i
                 .build(),
         )
         .await?;
-    let engine = ServiceEngine::<Cats, _>::new(MongoStorage::new(&database).await?);
+    let engine = ServiceEngine::<Cats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let engine = engine.with_context(&());
     engine.create(cat("Mochi")?).await?;
     let results = engine
         .create_many(vec![cat("Miso")?, cat("Mochi")?, cat("Nori")?])
@@ -269,7 +276,8 @@ async fn revision_exhaustion_cannot_modify_or_wrap_a_record() -> Result<()> {
         .collection::<Document>(Cats::COLLECTION)
         .insert_one(document)
         .await?;
-    let engine = ServiceEngine::<Cats, _>::new(MongoStorage::new(&database).await?);
+    let engine = ServiceEngine::<Cats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let engine = engine.with_context(&());
     let original = engine.get(&id("exhausted")?).await?;
     assert!(matches!(
         engine.patch(original.id.clone(), PatchCat::default()).await,
@@ -352,7 +360,8 @@ async fn named_database(app_name: &str) -> Result<Database> {
 #[ignore = "requires FIREHAWK_MONGODB_URI pointing to an isolated MongoDB replica set"]
 async fn native_bulk_mutations_return_receipts_and_preserve_per_item_failures() -> Result<()> {
     let database = database().await?;
-    let engine = ServiceEngine::<Cats, _>::new(MongoStorage::new(&database).await?);
+    let engine = ServiceEngine::<Cats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let engine = engine.with_context(&());
     let mochi = engine.create(cat("Mochi")?).await?;
     let miso = engine.create(cat("Miso")?).await?;
     let updated = engine
@@ -431,7 +440,8 @@ async fn native_bulk_mutations_return_receipts_and_preserve_per_item_failures() 
 #[ignore = "requires FIREHAWK_MONGODB_URI pointing to an isolated MongoDB replica set"]
 async fn atomic_batches_commit_mixed_operations_in_order() -> Result<()> {
     let database = database().await?;
-    let engine = ServiceEngine::<Cats, _>::new(MongoStorage::new(&database).await?);
+    let engine = ServiceEngine::<Cats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let engine = engine.with_context(&());
     let mochi = engine.create(cat("Mochi")?).await?;
     let miso = engine.create(cat("Miso")?).await?;
     let next_revision = Revision::INITIAL
@@ -494,7 +504,8 @@ async fn atomic_constraint_failures_roll_back_creates_updates_and_deletes() -> R
                 .build(),
         )
         .await?;
-    let engine = ServiceEngine::<Cats, _>::new(MongoStorage::new(&database).await?);
+    let engine = ServiceEngine::<Cats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let engine = engine.with_context(&());
     let mochi = engine.create(cat("Mochi")?).await?;
     let miso = engine.create(cat("Miso")?).await?;
     let result = engine
@@ -537,7 +548,8 @@ async fn atomic_constraint_failures_roll_back_creates_updates_and_deletes() -> R
 #[ignore = "requires FIREHAWK_MONGODB_URI pointing to an isolated MongoDB replica set"]
 async fn unmatched_atomic_conditions_roll_back_prior_mutations() -> Result<()> {
     let database = database().await?;
-    let engine = ServiceEngine::<Cats, _>::new(MongoStorage::new(&database).await?);
+    let engine = ServiceEngine::<Cats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let engine = engine.with_context(&());
     let mochi = engine.create(cat("Mochi")?).await?;
     let miso = engine.create(cat("Miso")?).await?;
     let stale = Revision::INITIAL
@@ -586,7 +598,8 @@ async fn failpoint(database: &Database, mode: Bson, data: Document) -> Result<()
 async fn successful_bulk_mutations_do_not_read_records_first() -> Result<()> {
     let _guard = FAILPOINT_LOCK.lock().await;
     let database = named_database("firehawk-no-prereads").await?;
-    let engine = ServiceEngine::<Cats, _>::new(MongoStorage::new(&database).await?);
+    let engine = ServiceEngine::<Cats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let engine = engine.with_context(&());
     let mochi = engine.create(cat("Mochi")?).await?;
     let miso = engine.create(cat("Miso")?).await?;
     failpoint(
@@ -633,7 +646,8 @@ async fn uncertain_commit_acknowledgements_retain_receipts_without_replaying_the
 -> Result<()> {
     let _guard = FAILPOINT_LOCK.lock().await;
     let database = named_database("firehawk-commit-unknown").await?;
-    let engine = ServiceEngine::<Cats, _>::new(MongoStorage::new(&database).await?);
+    let engine = ServiceEngine::<Cats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let engine = engine.with_context(&());
     failpoint(&database, doc! { "times": 2 }.into(), doc! {
         "failCommands": ["commitTransaction"], "appName": "firehawk-commit-unknown",
         "writeConcernError": { "code": 64, "errmsg": "injected commit acknowledgement failure" },
@@ -667,7 +681,8 @@ async fn uncertain_commit_acknowledgements_retain_receipts_without_replaying_the
 async fn uncertain_bulk_acknowledgements_preserve_generated_ids_for_recovery() -> Result<()> {
     let _guard = FAILPOINT_LOCK.lock().await;
     let database = named_database("firehawk-bulk-unknown").await?;
-    let engine = ServiceEngine::<Cats, _>::new(MongoStorage::new(&database).await?);
+    let engine = ServiceEngine::<Cats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let engine = engine.with_context(&());
     failpoint(
         &database,
         doc! { "times": 2 }.into(),
@@ -700,12 +715,16 @@ async fn uncertain_bulk_acknowledgements_preserve_generated_ids_for_recovery() -
     Ok(())
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "UUID serialization is infallible for fixture values"
+)]
 fn stored_cat(id: &str, cafe_id: &str, name: &str) -> Document {
     let timestamp = DateTime::from_millis(1_700_000_000_000);
     doc! {
         "_id": id,
         "data": { "cafe_id": cafe_id, "name": name },
-        "_meta": { "created_at": timestamp, "updated_at": timestamp, "revision": 1_i64 },
+        "_meta": { "incarnation": bson::to_bson(&firehawk::Incarnation::generate()).expect("incarnation serialization"), "created_at": timestamp, "updated_at": timestamp, "revision": 1_i64 },
     }
 }
 
@@ -730,7 +749,8 @@ fn id(value: &str) -> Result<CatId> {
 async fn reads_preserve_metadata_and_batch_input_order() -> Result<()> {
     let database = database().await?;
     seed(&database).await?;
-    let engine = ServiceEngine::<Cats, _>::new(MongoStorage::new(&database).await?);
+    let engine = ServiceEngine::<Cats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let engine = engine.with_context(&());
     let cat = engine.get(&id("cat-01")?).await?;
     assert_eq!(cat.data.name.as_str(), "Mochi");
     assert_eq!(cat.metadata.revision.get(), 1);
@@ -764,7 +784,8 @@ async fn reads_preserve_metadata_and_batch_input_order() -> Result<()> {
 async fn paginated_queries_filter_cafes_and_resume_after_the_last_record() -> Result<()> {
     let database = database().await?;
     seed(&database).await?;
-    let engine = ServiceEngine::<Cats, _>::new(MongoStorage::new(&database).await?);
+    let engine = ServiceEngine::<Cats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let engine = engine.with_context(&());
     let first = engine
         .find(Query {
             filter: CafeFilter(NonEmptyString::new("purr-and-pour")?),
@@ -843,7 +864,8 @@ async fn malformed_stored_values_cannot_bypass_restricted_types() -> Result<()> 
             invalid_revision,
         ])
         .await?;
-    let engine = ServiceEngine::<Cats, _>::new(MongoStorage::new(&database).await?);
+    let engine = ServiceEngine::<Cats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let engine = engine.with_context(&());
     assert!(matches!(
         engine.get(&id("empty-name")?).await,
         Err(Error::Storage(MongoError::Decode(_)))
