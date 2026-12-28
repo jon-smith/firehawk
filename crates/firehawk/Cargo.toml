@@ -7,9 +7,10 @@ description = "A schema-first, real-time application framework."
 publish = false
 
 [features]
-serde = ["dep:serde"]
+serde = ["dep:serde", "uuid/serde"]
 
 [dependencies]
+uuid = { version = "1", features = ["v7"] }
 serde = { version = "1", features = ["derive"], optional = true }
 
 [dev-dependencies]

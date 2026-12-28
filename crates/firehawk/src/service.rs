@@ -5,6 +5,8 @@ use crate::{
 };
 
 pub type ServiceRecord<S> = Record<<S as Service>::Id, <S as Service>::Data>;
+pub type ServiceQuery<S> =
+    Query<<S as Service>::Filter, <S as Service>::Order, <S as Service>::Cursor>;
 pub type ServicePage<S> = Page<ServiceRecord<S>, <S as Service>::Cursor>;
 pub type ServiceReceipt<S> = WriteReceipt<<S as Service>::Id>;
 
@@ -13,9 +15,9 @@ pub type ServiceReceipt<S> = WriteReceipt<<S as Service>::Id>;
 pub trait Service: Send + Sync {
     type Id: Send + Sync;
     type Data: Send + Sync;
-    type Create: Send;
-    type Update: Send;
-    type Patch: Send;
+    type Create: Send + Sync;
+    type Update: Send + Sync;
+    type Patch: Send + Sync;
     type Filter: Send;
     type Order: Send;
     type Cursor: Send;

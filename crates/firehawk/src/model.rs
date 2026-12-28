@@ -84,18 +84,73 @@ impl Revision {
     }
 }
 
+/// Identifies one creation of a record, even when an ID is reused after deletion.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
+pub struct Incarnation(uuid::Uuid);
+
+impl Incarnation {
+    #[must_use]
+    pub fn generate() -> Self {
+        Self(uuid::Uuid::now_v7())
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum WriteCondition {
+    Revision(Revision),
+    Observed {
+        revision: Revision,
+        incarnation: Incarnation,
+    },
+}
+
+/// Adapters must atomically enforce every condition, including incarnation for observed-record targets.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct WriteTarget<Id> {
     pub id: Id,
-    pub expected_revision: Option<Revision>,
+    condition: Option<WriteCondition>,
 }
 
 impl<Id> WriteTarget<Id> {
     #[must_use]
-    pub const fn at_revision(id: Id, expected_revision: Revision) -> Self {
+    pub const fn at_revision(id: Id, revision: Revision) -> Self {
         Self {
             id,
-            expected_revision: Some(expected_revision),
+            condition: Some(WriteCondition::Revision(revision)),
+        }
+    }
+
+    #[must_use]
+    pub fn at_record<Data>(record: &Record<Id, Data>) -> Self
+    where
+        Id: Clone,
+    {
+        Self {
+            id: record.id.clone(),
+            condition: Some(WriteCondition::Observed {
+                revision: record.metadata.revision,
+                incarnation: record.metadata.incarnation,
+            }),
+        }
+    }
+
+    #[must_use]
+    pub const fn expected_revision(&self) -> Option<Revision> {
+        match self.condition {
+            Some(
+                WriteCondition::Revision(revision) | WriteCondition::Observed { revision, .. },
+            ) => Some(revision),
+            None => None,
+        }
+    }
+
+    #[must_use]
+    pub const fn expected_incarnation(&self) -> Option<Incarnation> {
+        match self.condition {
+            Some(WriteCondition::Observed { incarnation, .. }) => Some(incarnation),
+            _ => None,
         }
     }
 }
@@ -104,7 +159,7 @@ impl<Id> From<Id> for WriteTarget<Id> {
     fn from(id: Id) -> Self {
         Self {
             id,
-            expected_revision: None,
+            condition: None,
         }
     }
 }
@@ -128,6 +183,8 @@ impl<T> Patch<T> {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Metadata {
+    /// Generated once per creation and preserved by updates.
+    pub incarnation: Incarnation,
     pub created_at: SystemTime,
     pub updated_at: SystemTime,
     pub revision: Revision,

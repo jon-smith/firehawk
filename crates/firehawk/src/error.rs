@@ -1,4 +1,4 @@
-use std::{error::Error as StdError, fmt};
+use std::{error::Error as StdError, fmt, sync::Arc};
 
 use crate::Revision;
 
@@ -16,6 +16,9 @@ impl StdError for ValidationError {}
 #[derive(Clone, Debug)]
 pub enum Error<E> {
     Validation(ValidationError),
+    InvalidResponse(&'static str),
+    Forbidden,
+    Policy(Arc<dyn StdError + Send + Sync>),
     NotFound,
     AlreadyExists,
     /// The revision condition was not met, including when the record no longer exists.
@@ -31,6 +34,11 @@ impl<E: fmt::Display> fmt::Display for Error<E> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Validation(error) => write!(formatter, "invalid input: {error}"),
+            Self::InvalidResponse(message) => {
+                write!(formatter, "invalid storage response: {message}")
+            }
+            Self::Forbidden => formatter.write_str("access denied"),
+            Self::Policy(error) => write!(formatter, "policy error: {error}"),
             Self::NotFound => formatter.write_str("record not found"),
             Self::AlreadyExists => formatter.write_str("record already exists"),
             Self::Conflict { expected } => write!(
@@ -52,6 +60,7 @@ impl<E: StdError + 'static> StdError for Error<E> {
         match self {
             Self::Validation(error) => Some(error),
             Self::Storage(error) => Some(error),
+            Self::Policy(error) => Some(error.as_ref()),
             _ => None,
         }
     }

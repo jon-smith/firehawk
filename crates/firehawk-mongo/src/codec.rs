@@ -1,4 +1,4 @@
-use firehawk::{Error, Metadata, Record, Revision};
+use firehawk::{Error, Incarnation, Metadata, Record, Revision};
 use mongodb::bson::{self, DateTime, Document};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
@@ -15,6 +15,7 @@ struct StoredRecord<Id, Data> {
 
 #[derive(Serialize, Deserialize)]
 struct StoredMetadata {
+    incarnation: Incarnation,
     created_at: DateTime,
     updated_at: DateTime,
     revision: Revision,
@@ -29,6 +30,7 @@ pub fn decode<Id: DeserializeOwned, Data: DeserializeOwned>(
         id: stored.id,
         data: stored.data,
         metadata: Metadata {
+            incarnation: stored.metadata.incarnation,
             created_at: stored.metadata.created_at.to_system_time(),
             updated_at: stored.metadata.updated_at.to_system_time(),
             revision: stored.metadata.revision,
@@ -43,6 +45,7 @@ pub fn encode<Id: Serialize, Data: Serialize>(
         id: &record.id,
         data: &record.data,
         metadata: StoredMetadata {
+            incarnation: record.metadata.incarnation,
             created_at: DateTime::from_system_time(record.metadata.created_at),
             updated_at: DateTime::from_system_time(record.metadata.updated_at),
             revision: record.metadata.revision,

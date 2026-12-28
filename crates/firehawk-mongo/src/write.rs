@@ -138,7 +138,7 @@ where
         let document = self
             .collection
             .find_one(id_filter(&target.id)?)
-            .projection(doc! { "_meta.revision": 1 })
+            .projection(doc! { "_meta.revision": 1, "_meta.incarnation": 1 })
             .await
             .map_err(storage_error)?;
         let observed = document
@@ -161,6 +161,7 @@ where
         id: S::generate_id().map_err(Error::Storage)?,
         data: S::create_data(input),
         metadata: Metadata {
+            incarnation: firehawk::Incarnation::generate(),
             created_at: now,
             updated_at: now,
             revision: Revision::INITIAL,
@@ -195,7 +196,13 @@ pub fn target_filter<Id: Serialize>(
     target: &WriteTarget<Id>,
 ) -> Result<Document, Error<MongoError>> {
     let mut filter = id_filter(&target.id)?;
-    if let Some(expected) = target.expected_revision {
+    if let Some(incarnation) = target.expected_incarnation() {
+        filter.insert(
+            "_meta.incarnation",
+            crate::storage::encode_id(&incarnation)?,
+        );
+    }
+    if let Some(expected) = target.expected_revision() {
         if let Ok(expected_value) = i64::try_from(expected.get()) {
             filter.insert("_meta.revision", expected_value);
         } else {

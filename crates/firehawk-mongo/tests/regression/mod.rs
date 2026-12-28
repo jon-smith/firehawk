@@ -64,7 +64,9 @@ impl MongoWriteSchema for TaggedCats {
 #[ignore = "requires FIREHAWK_MONGODB_URI pointing to an isolated MongoDB replica set"]
 async fn structured_ids_are_literal_values_in_all_mutation_paths() -> Result<()> {
     let database = database().await?;
-    let engine = ServiceEngine::<TaggedCats, _>::new(MongoStorage::new(&database).await?);
+    let engine =
+        ServiceEngine::<TaggedCats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let engine = engine.with_context(&());
     let created = engine.create(cat("Mochi")?).await?;
     let operator = BTreeMap::from([("$ne".into(), String::new())]);
     assert!(matches!(engine.get(&operator).await, Err(Error::NotFound)));
@@ -127,7 +129,8 @@ async fn database_write_concern_applies_to_bulk_and_atomic_writes() -> Result<()
         &format!("firehawk_test_{}", ObjectId::new().to_hex()),
         DatabaseOptions::builder().write_concern(concern).build(),
     );
-    let engine = ServiceEngine::<Cats, _>::new(MongoStorage::new(&database).await?);
+    let engine = ServiceEngine::<Cats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let engine = engine.with_context(&());
     engine.create_many(vec![cat("Mochi")?]).await?;
     engine.atomic(vec![Mutation::Create(cat("Miso")?)]).await?;
     {
@@ -156,6 +159,93 @@ async fn database_write_concern_applies_to_bulk_and_atomic_writes() -> Result<()
     assert!(matches!(
         MongoStorage::<Cats>::new(&unacknowledged).await,
         Err(MongoError::InvalidConfiguration(_))
+    ));
+    database.drop().await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires FIREHAWK_MONGODB_URI pointing to an isolated MongoDB replica set"]
+async fn observed_record_guards_reject_id_reuse_on_every_write_path() -> Result<()> {
+    let database = database().await?;
+    let collection = database.collection::<Document>(Cats::COLLECTION);
+    collection
+        .insert_one(stored_cat("mochi", "purr-and-pour", "Mochi"))
+        .await?;
+    let engine = ServiceEngine::<Cats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let request = engine.with_context(&());
+    let original = request.get(&id("mochi")?).await?;
+    let stale = WriteTarget::at_record(&original);
+    request.remove(original.id.clone()).await?;
+    collection
+        .insert_one(stored_cat("mochi", "purr-and-pour", "Replacement Mochi"))
+        .await?;
+    assert!(matches!(
+        request.patch(stale.clone(), PatchCat::default()).await,
+        Err(Error::Conflict { .. })
+    ));
+    assert!(matches!(
+        request
+            .update(
+                stale.clone(),
+                UpdateCat {
+                    name: NonEmptyString::new("Stale Mochi")?,
+                    note: None
+                }
+            )
+            .await,
+        Err(Error::Conflict { .. })
+    ));
+    assert!(matches!(
+        request.remove(stale.clone()).await,
+        Err(Error::Conflict { .. })
+    ));
+    let patches = request
+        .patch_many(vec![(stale.clone(), PatchCat::default())])
+        .await?;
+    assert!(matches!(patches.first(), Some(Err(Error::Conflict { .. }))));
+    let updates = request
+        .update_many(vec![(
+            stale.clone(),
+            UpdateCat {
+                name: NonEmptyString::new("Stale Mochi")?,
+                note: None,
+            },
+        )])
+        .await?;
+    assert!(matches!(updates.first(), Some(Err(Error::Conflict { .. }))));
+    let deletes = request.remove_many(vec![stale.clone()]).await?;
+    assert!(matches!(deletes.first(), Some(Err(Error::Conflict { .. }))));
+    let atomic = request
+        .atomic(vec![
+            Mutation::Create(cat("Must roll back")?),
+            Mutation::Remove(stale),
+        ])
+        .await;
+    assert!(matches!(
+        atomic,
+        Err(AtomicError::Aborted {
+            index: Some(1),
+            error: Error::Conflict { .. }
+        })
+    ));
+    assert_eq!(collection.count_documents(doc! {}).await?, 1);
+    let replacement = request.get(&original.id).await?;
+    assert_eq!(replacement.metadata.revision, original.metadata.revision);
+    assert_ne!(
+        replacement.metadata.incarnation,
+        original.metadata.incarnation
+    );
+    assert_eq!(replacement.data.name.as_str(), "Replacement Mochi");
+    collection
+        .update_one(doc! {}, doc! { "$set": { "_meta.revision": i64::MAX } })
+        .await?;
+    let exhausted = request.get(&original.id).await?;
+    assert!(matches!(
+        request
+            .patch(WriteTarget::at_record(&exhausted), PatchCat::default())
+            .await,
+        Err(Error::RevisionExhausted)
     ));
     database.drop().await?;
     Ok(())
