@@ -11,7 +11,7 @@ Planned capabilities:
 
 Firehawk is in early design. The initial deployment target is a single server process, with room for future multi-process support.
 
-The Cargo workspace contains the typed service core in `crates/firehawk`: validated CRUD and bulk operations, paginated queries, domain errors, and separate read/write storage capabilities. Bulk inputs are validated before storage is called; successful validation does not make batch writes atomic.
+The Cargo workspace contains the typed service core in `crates/firehawk`: validated CRUD and bulk operations, paginated queries, domain errors, and separate read/write storage capabilities. Bulk inputs are validated before storage is called; successful validation does not make batch writes atomic. Interrupted batches preserve known outcomes and distinguish unknown results from unattempted items.
 
 Services currently define their schema types by hand. Adapters supply IDs and committed records with framework metadata. Derive macros, production storage adapters, hooks, and transports are still to come. Concurrency and subscription guarantees remain design work for their implementation phases.
 

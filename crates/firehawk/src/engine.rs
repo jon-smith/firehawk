@@ -1,8 +1,8 @@
 use std::marker::PhantomData;
 
 use crate::{
-    BatchResult, CreateStorage, Error, Page, PatchStorage, Query, RemoveStorage, Service,
-    ServiceRecord, Storage, UpdateStorage,
+    BatchError, BatchResult, CreateStorage, Error, Page, PatchStorage, Query, RemoveStorage,
+    Service, ServiceRecord, Storage, UpdateStorage,
 };
 
 /// Operations are available only when the adapter implements their storage capability.
@@ -59,7 +59,7 @@ impl<S: Service, A: CreateStorage<S>> ServiceEngine<S, A> {
         inputs: Vec<S::Create>,
     ) -> BatchResult<ServiceRecord<S>, A::Error> {
         for (index, input) in inputs.iter().enumerate() {
-            S::validate_create(input).map_err(|error| Error::InvalidBatch { index, error })?;
+            S::validate_create(input).map_err(|error| BatchError::Validation { index, error })?;
         }
         self.storage.create_many(inputs).await
     }
@@ -80,7 +80,7 @@ impl<S: Service, A: UpdateStorage<S>> ServiceEngine<S, A> {
         inputs: Vec<(S::Id, S::Update)>,
     ) -> BatchResult<ServiceRecord<S>, A::Error> {
         for (index, (_, input)) in inputs.iter().enumerate() {
-            S::validate_update(input).map_err(|error| Error::InvalidBatch { index, error })?;
+            S::validate_update(input).map_err(|error| BatchError::Validation { index, error })?;
         }
         self.storage.update_many(inputs).await
     }
@@ -101,7 +101,7 @@ impl<S: Service, A: PatchStorage<S>> ServiceEngine<S, A> {
         inputs: Vec<(S::Id, S::Patch)>,
     ) -> BatchResult<ServiceRecord<S>, A::Error> {
         for (index, (_, input)) in inputs.iter().enumerate() {
-            S::validate_patch(input).map_err(|error| Error::InvalidBatch { index, error })?;
+            S::validate_patch(input).map_err(|error| BatchError::Validation { index, error })?;
         }
         self.storage.patch_many(inputs).await
     }

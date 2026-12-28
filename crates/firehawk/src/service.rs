@@ -1,11 +1,9 @@
 use std::{future::Future, num::NonZeroUsize};
 
-use crate::{Error, Record, ValidationError};
+use crate::{BatchResult, Error, Record, ValidationError};
 
 pub type ServiceRecord<S> = Record<<S as Service>::Id, <S as Service>::Data>;
 pub type ServicePage<S> = Page<ServiceRecord<S>, <S as Service>::Cursor>;
-/// One result per input, in input order. An outer error may follow partial commits.
-pub type BatchResult<T, E> = Result<Vec<Result<T, Error<E>>>, Error<E>>;
 
 /// Hand-written schema contract, later implementable by derive macros. Use domain ID types;
 /// create/update/patch inputs exclude framework metadata and immutable fields as appropriate.
