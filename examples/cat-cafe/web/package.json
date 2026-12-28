@@ -1,0 +1,22 @@
+{
+  "name": "cat-cafe",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "24.18.0"
+  },
+  "scripts": {
+    "lint": "oxlint",
+    "lint:fix": "oxlint --fix",
+    "format": "prettier . --write",
+    "format:check": "prettier . --check",
+    "check": "npm run format:check && npm run lint"
+  },
+  "devDependencies": {
+    "@trivago/prettier-plugin-sort-imports": "6.0.2",
+    "oxlint": "1.100.0",
+    "oxlint-tsgolint": "7.1.2000",
+    "prettier": "3.9.5",
+    "typescript": "7.0.2"
+  }
+}
