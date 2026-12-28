@@ -12,8 +12,10 @@ use std::{
 };
 
 use firehawk::{
-    BatchError, BatchOutcome, BatchResult, CreateStorage, Error, PatchStorage, Query, Service,
-    ServiceEngine, ServicePage, ServiceRecord, Storage, UpdateStorage, ValidationError,
+    AtomicError, AtomicResult, AtomicStorage, BatchError, BatchOutcome, BatchResult,
+    CreateManyStorage, CreateStorage, Error, Mutation, PatchManyStorage, PatchStorage, Query,
+    Service, ServiceEngine, ServicePage, ServiceReceipt, ServiceRecord, Storage, UpdateManyStorage,
+    UpdateStorage, ValidationError, WriteTarget,
 };
 
 enum TestWritePolicy {
@@ -69,7 +71,7 @@ impl StorageSpy {
         Error::Unsupported("unexpected storage call")
     }
 
-    fn unexpected_batch(&self, count: usize) -> BatchResult<Record, Infallible> {
+    fn unexpected_batch<T>(&self, count: usize) -> BatchResult<T, Infallible> {
         Err(BatchError::Interrupted {
             error: self.unexpected_call(),
             outcomes: (0..count).map(|_| BatchOutcome::NotAttempted).collect(),
@@ -103,11 +105,14 @@ impl CreateStorage<ValidationFixture> for StorageSpy {
     fn create(&self, _input: TestWritePolicy) -> impl Future<Output = Result<Record>> + Send {
         immediate(Err(self.unexpected_call()))
     }
+}
 
+impl CreateManyStorage<ValidationFixture> for StorageSpy {
     fn create_many(
         &self,
         inputs: Vec<TestWritePolicy>,
-    ) -> impl Future<Output = BatchResult<Record, Infallible>> + Send {
+    ) -> impl Future<Output = BatchResult<ServiceReceipt<ValidationFixture>, Infallible>> + Send
+    {
         immediate(self.unexpected_batch(inputs.len()))
     }
 }
@@ -115,16 +120,19 @@ impl CreateStorage<ValidationFixture> for StorageSpy {
 impl UpdateStorage<ValidationFixture> for StorageSpy {
     fn update(
         &self,
-        _id: (),
+        _target: WriteTarget<()>,
         _input: TestWritePolicy,
     ) -> impl Future<Output = Result<Record>> + Send {
         immediate(Err(self.unexpected_call()))
     }
+}
 
+impl UpdateManyStorage<ValidationFixture> for StorageSpy {
     fn update_many(
         &self,
-        inputs: Vec<((), TestWritePolicy)>,
-    ) -> impl Future<Output = BatchResult<Record, Infallible>> + Send {
+        inputs: Vec<(WriteTarget<()>, TestWritePolicy)>,
+    ) -> impl Future<Output = BatchResult<ServiceReceipt<ValidationFixture>, Infallible>> + Send
+    {
         immediate(self.unexpected_batch(inputs.len()))
     }
 }
@@ -132,17 +140,33 @@ impl UpdateStorage<ValidationFixture> for StorageSpy {
 impl PatchStorage<ValidationFixture> for StorageSpy {
     fn patch(
         &self,
-        _id: (),
+        _target: WriteTarget<()>,
         _input: TestWritePolicy,
     ) -> impl Future<Output = Result<Record>> + Send {
         immediate(Err(self.unexpected_call()))
     }
+}
 
+impl PatchManyStorage<ValidationFixture> for StorageSpy {
     fn patch_many(
         &self,
-        inputs: Vec<((), TestWritePolicy)>,
-    ) -> impl Future<Output = BatchResult<Record, Infallible>> + Send {
+        inputs: Vec<(WriteTarget<()>, TestWritePolicy)>,
+    ) -> impl Future<Output = BatchResult<ServiceReceipt<ValidationFixture>, Infallible>> + Send
+    {
         immediate(self.unexpected_batch(inputs.len()))
+    }
+}
+
+impl AtomicStorage<ValidationFixture> for StorageSpy {
+    fn atomic(
+        &self,
+        _mutations: Vec<Mutation<ValidationFixture>>,
+    ) -> impl Future<Output = AtomicResult<ServiceReceipt<ValidationFixture>, Infallible>> + Send
+    {
+        immediate(Err(AtomicError::Aborted {
+            index: None,
+            error: self.unexpected_call(),
+        }))
     }
 }
 
@@ -175,6 +199,17 @@ fn validation_rejects_single_and_bulk_writes_before_storage() {
     assert!(matches!(
         ready(engine.patch_many(vec![((), Allow), ((), Reject)])),
         Err(BatchError::Validation { index: 1, .. })
+    ));
+    assert_eq!(storage.calls.load(Ordering::Relaxed), 0);
+    assert!(matches!(
+        ready(engine.atomic(vec![
+            Mutation::Create(Allow),
+            Mutation::Patch {
+                target: ().into(),
+                input: Reject
+            },
+        ])),
+        Err(AtomicError::Validation { index: 1, .. })
     ));
     assert_eq!(storage.calls.load(Ordering::Relaxed), 0);
 }

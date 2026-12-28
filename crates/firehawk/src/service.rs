@@ -1,9 +1,12 @@
 use std::{future::Future, num::NonZeroUsize};
 
-use crate::{BatchResult, Error, Record, ValidationError};
+use crate::{
+    AtomicResult, BatchResult, Error, Mutation, Record, ValidationError, WriteReceipt, WriteTarget,
+};
 
 pub type ServiceRecord<S> = Record<<S as Service>::Id, <S as Service>::Data>;
 pub type ServicePage<S> = Page<ServiceRecord<S>, <S as Service>::Cursor>;
+pub type ServiceReceipt<S> = WriteReceipt<<S as Service>::Id>;
 
 /// Hand-written schema contract, later implementable by derive macros. Use domain ID types;
 /// create/update/patch inputs exclude framework metadata and immutable fields as appropriate.
@@ -68,55 +71,71 @@ pub trait Storage<S: Service>: Send + Sync {
     ) -> impl Future<Output = Result<ServicePage<S>, Error<Self::Error>>> + Send;
 }
 
-/// Optional write capabilities keep read-only adapters usable. Batch methods must use
-/// the adapter's batch path; they are not default loops over single operations.
+/// Optional write capabilities keep read-only adapters usable.
 pub trait CreateStorage<S: Service>: Storage<S> {
     fn create(
         &self,
         input: S::Create,
     ) -> impl Future<Output = Result<ServiceRecord<S>, Error<Self::Error>>> + Send;
+}
 
+/// Uses the adapter's native batch path, without a fallback loop over single creates.
+pub trait CreateManyStorage<S: Service>: CreateStorage<S> {
     fn create_many(
         &self,
         inputs: Vec<S::Create>,
-    ) -> impl Future<Output = BatchResult<ServiceRecord<S>, Self::Error>> + Send;
+    ) -> impl Future<Output = BatchResult<ServiceReceipt<S>, Self::Error>> + Send;
 }
 
 pub trait UpdateStorage<S: Service>: Storage<S> {
     fn update(
         &self,
-        id: S::Id,
+        target: WriteTarget<S::Id>,
         input: S::Update,
     ) -> impl Future<Output = Result<ServiceRecord<S>, Error<Self::Error>>> + Send;
+}
 
+pub trait UpdateManyStorage<S: Service>: UpdateStorage<S> {
     fn update_many(
         &self,
-        inputs: Vec<(S::Id, S::Update)>,
-    ) -> impl Future<Output = BatchResult<ServiceRecord<S>, Self::Error>> + Send;
+        inputs: Vec<(WriteTarget<S::Id>, S::Update)>,
+    ) -> impl Future<Output = BatchResult<ServiceReceipt<S>, Self::Error>> + Send;
 }
 
 pub trait PatchStorage<S: Service>: Storage<S> {
     fn patch(
         &self,
-        id: S::Id,
+        target: WriteTarget<S::Id>,
         input: S::Patch,
     ) -> impl Future<Output = Result<ServiceRecord<S>, Error<Self::Error>>> + Send;
+}
 
+pub trait PatchManyStorage<S: Service>: PatchStorage<S> {
     fn patch_many(
         &self,
-        inputs: Vec<(S::Id, S::Patch)>,
-    ) -> impl Future<Output = BatchResult<ServiceRecord<S>, Self::Error>> + Send;
+        inputs: Vec<(WriteTarget<S::Id>, S::Patch)>,
+    ) -> impl Future<Output = BatchResult<ServiceReceipt<S>, Self::Error>> + Send;
 }
 
 pub trait RemoveStorage<S: Service>: Storage<S> {
     /// Return the last persisted record, including its immutable channel fields.
     fn remove(
         &self,
-        id: S::Id,
+        target: WriteTarget<S::Id>,
     ) -> impl Future<Output = Result<ServiceRecord<S>, Error<Self::Error>>> + Send;
+}
 
+pub trait RemoveManyStorage<S: Service>: RemoveStorage<S> {
     fn remove_many(
         &self,
-        ids: Vec<S::Id>,
-    ) -> impl Future<Output = BatchResult<ServiceRecord<S>, Self::Error>> + Send;
+        targets: Vec<WriteTarget<S::Id>>,
+    ) -> impl Future<Output = BatchResult<ServiceReceipt<S>, Self::Error>> + Send;
+}
+
+/// All operations commit together. Implementations must reject unsupported atomic execution.
+pub trait AtomicStorage<S: Service>: Storage<S> {
+    fn atomic(
+        &self,
+        mutations: Vec<Mutation<S>>,
+    ) -> impl Future<Output = AtomicResult<ServiceReceipt<S>, Self::Error>> + Send;
 }

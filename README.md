@@ -13,7 +13,13 @@ Firehawk is in early design. The initial deployment target is a single server pr
 
 The Cargo workspace contains the typed service core in `crates/firehawk`: validated CRUD and bulk operations, paginated queries, domain errors, and separate read/write storage capabilities. Bulk inputs are validated before storage is called; successful validation does not make batch writes atomic. Interrupted batches preserve known outcomes and distinguish unknown results from unattempted items.
 
-Services currently define their schema types by hand. Adapters supply IDs and committed records with framework metadata. Derive macros, production storage adapters, hooks, and transports are still to come. Concurrency and subscription guarantees remain design work for their implementation phases.
+Services currently define their schema types by hand. The `firehawk-mongo` adapter supports indexed reads, cursor pagination, generated UUIDv7 string IDs, single-record CRUD, and native bulk mutations. Single writes return records; bulk writes return per-item `WriteReceipt` IDs or errors. Independent batches are unordered and preserve response order. Successful bulk mutations require no record pre-read; unmatched updates may use a batched revision-only lookup for error classification.
+
+`engine.atomic(...)` commits an ordered mix of mutations within one service using a MongoDB transaction. Atomic execution requires a replica set or sharded cluster and never falls back to independent writes. `AtomicError::Aborted` confirms rollback; `CommitUnknown` retains candidate receipts without claiming a commit. Unknown independent write outcomes also retain recovery receipts. Neither path automatically replays a failed batch.
+
+MongoDB writes honour the configured write concern; unacknowledged writes are rejected. Atomic batches default to majority acknowledgement when none is configured.
+
+Pass an ID for an unconditional mutation, or `WriteTarget::at_revision(id, revision)` to reject stale writes. A failed condition returns `Conflict`, including when the record is missing. Conflicts are not automatically retried. Every accepted update/patch advances the revision, including no-op patches; deletion returns the last persisted record. MongoDB revisions are limited to positive signed 64-bit values and fail safely at exhaustion.
 
 The cat café service tests in `crates/firehawk/tests/service.rs` demonstrate engine usage with an in-memory adapter. Rustup installs the pinned toolchain, Clippy, and rustfmt automatically.
 
@@ -22,6 +28,12 @@ cargo build --workspace --all-targets --all-features --locked
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --all-features --locked
+```
+
+MongoDB integration tests require an isolated MongoDB 8.0 replica set with `enableTestCommands=1` for scoped fault injection. They run separately in CI; the [workflow](.github/workflows/ci.yml) contains the startup commands:
+
+```sh
+FIREHAWK_MONGODB_URI='mongodb://127.0.0.1:27017/?directConnection=true' cargo test -p firehawk-mongo --test mongodb --locked -- --ignored
 ```
 
 See [AGENTS.md](AGENTS.md) for development conventions.

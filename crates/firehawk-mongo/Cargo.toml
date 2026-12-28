@@ -1,0 +1,20 @@
+[package]
+name = "firehawk-mongo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "MongoDB storage adapter for Firehawk."
+publish = false
+
+[dependencies]
+firehawk = { path = "../firehawk", features = ["serde"] }
+futures-util = "0.3"
+mongodb = "3.11"
+serde = { version = "1", features = ["derive"] }
+uuid = { version = "1", features = ["v7"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+
+[lints]
+workspace = true

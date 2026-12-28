@@ -23,3 +23,21 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --all-features --locked
+      - name: Start MongoDB replica set
+        run: |
+          docker run -d --rm --name firehawk-mongodb -p 127.0.0.1:27017:27017 mongo:8.0 --replSet firehawk --bind_ip_all --setParameter enableTestCommands=1
+          for attempt in {1..30}; do
+            if docker exec firehawk-mongodb mongosh --quiet --eval '
+              try { rs.status(); } catch { rs.initiate({_id:"firehawk",members:[{_id:0,host:"localhost:27017"}]}); }
+              if (!db.hello().isWritablePrimary) quit(1);
+            '; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Test MongoDB adapter
+        env:
+          FIREHAWK_MONGODB_URI: mongodb://127.0.0.1:27017/?directConnection=true
+        run: cargo test -p firehawk-mongo --test mongodb --locked -- --ignored
+      - name: Stop MongoDB
+        if: always()
+        run: docker stop firehawk-mongodb || true
