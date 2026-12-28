@@ -1,0 +1,15 @@
+//! MongoDB storage for Firehawk services.
+
+mod atomic;
+mod bulk;
+mod codec;
+mod error;
+mod plan;
+mod response;
+mod revision;
+mod storage;
+mod write;
+
+pub use error::MongoError;
+pub use storage::{MongoQuery, MongoSchema, MongoStorage};
+pub use write::MongoWriteSchema;

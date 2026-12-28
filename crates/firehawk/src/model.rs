@@ -4,6 +4,8 @@ use crate::ValidationError;
 
 /// Contains at least one character; whitespace is preserved and counts as non-empty.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(try_from = "String"))]
 pub struct NonEmptyString(String);
 
 impl NonEmptyString {
@@ -27,13 +29,36 @@ impl NonEmptyString {
     }
 }
 
+impl TryFrom<String> for NonEmptyString {
+    type Error = ValidationError;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::new(value)
+    }
+}
+
+impl From<NonEmptyString> for String {
+    fn from(value: NonEmptyString) -> Self {
+        value.into_string()
+    }
+}
+
 impl fmt::Display for NonEmptyString {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(self.as_str())
     }
 }
 
+#[cfg(feature = "serde")]
+impl serde::Serialize for NonEmptyString {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(transparent))]
 pub struct Revision(NonZeroU64);
 
 impl Revision {
@@ -55,6 +80,31 @@ impl Revision {
         match self.0.checked_add(1) {
             Some(value) => Some(Self(value)),
             None => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WriteTarget<Id> {
+    pub id: Id,
+    pub expected_revision: Option<Revision>,
+}
+
+impl<Id> WriteTarget<Id> {
+    #[must_use]
+    pub const fn at_revision(id: Id, expected_revision: Revision) -> Self {
+        Self {
+            id,
+            expected_revision: Some(expected_revision),
+        }
+    }
+}
+
+impl<Id> From<Id> for WriteTarget<Id> {
+    fn from(id: Id) -> Self {
+        Self {
+            id,
+            expected_revision: None,
         }
     }
 }
@@ -90,6 +140,17 @@ pub struct Record<Id, Data> {
     pub metadata: Metadata,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WriteReceipt<Id> {
+    pub id: Id,
+}
+
+impl<Id, Data> From<Record<Id, Data>> for WriteReceipt<Id> {
+    fn from(record: Record<Id, Data>) -> Self {
+        Self { id: record.id }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{NonEmptyString, NonZeroU64, Patch, Revision};
@@ -108,6 +169,18 @@ mod tests {
             "猫"
         );
         assert_eq!(NonEmptyString::new(" ").expect("whitespace").as_str(), " ");
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
+    fn deserialization_preserves_restricted_type_invariants() {
+        assert!(serde_json::from_str::<NonEmptyString>("\"\"").is_err());
+        assert!(serde_json::from_str::<Revision>("0").is_err());
+        let name: NonEmptyString = serde_json::from_str("\"Mochi\"").expect("name");
+        assert_eq!(
+            serde_json::to_string(&name).expect("serialize"),
+            "\"Mochi\""
+        );
     }
 
     #[test]

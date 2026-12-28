@@ -15,9 +15,10 @@ use std::{
 };
 
 use firehawk::{
-    BatchError, BatchOutcome, BatchResult, CreateStorage, Error, Metadata, NonEmptyString, Page,
-    Patch, PatchStorage, Query, Record, RemoveStorage, Revision, Service, ServiceEngine,
-    ServicePage, ServiceRecord, Storage, UpdateStorage,
+    BatchError, BatchOutcome, BatchResult, CreateManyStorage, CreateStorage, Error, Metadata,
+    NonEmptyString, Page, Patch, PatchManyStorage, PatchStorage, Query, Record, RemoveManyStorage,
+    RemoveStorage, Revision, Service, ServiceEngine, ServicePage, ServiceReceipt, ServiceRecord,
+    Storage, UpdateManyStorage, UpdateStorage, WriteTarget,
 };
 
 struct Cats;
@@ -88,7 +89,9 @@ impl Memory {
                         Err(error) => BatchOutcome::Failed(error),
                     })
                     .collect();
-                outcomes.push(BatchOutcome::Unknown);
+                outcomes.push(BatchOutcome::Unknown {
+                    candidate: result.ok(),
+                });
                 outcomes.extend(inputs.map(|_| BatchOutcome::NotAttempted));
                 return Err(BatchError::Interrupted {
                     error: Error::Storage(io::Error::other("lost batch acknowledgement")),
@@ -160,20 +163,47 @@ fn insert_record(records: &mut Records, input: CreateCat) -> Result<ServiceRecor
 
 fn patch_record(
     records: &mut Records,
-    id: CatId,
+    target: &WriteTarget<CatId>,
     patch: Patch<NonEmptyString>,
 ) -> Result<ServiceRecord<Cats>> {
-    let record = records.get_mut(&id).ok_or(Error::NotFound)?;
+    let record = records
+        .get_mut(&target.id)
+        .ok_or_else(|| missing_target(target))?;
+    check_revision(target, record.metadata.revision)?;
     let revision = record
         .metadata
         .revision
         .checked_next()
-        .ok_or_else(|| Error::Storage(io::Error::other("revision exhausted")))?;
+        .ok_or(Error::RevisionExhausted)?;
     if let Patch::Set(name) = patch {
         record.data.name = name;
     }
     record.metadata.revision = revision;
     Ok(record.clone())
+}
+
+fn check_revision(target: &WriteTarget<CatId>, actual: Revision) -> Result<()> {
+    match target.expected_revision {
+        Some(expected) if expected != actual => Err(Error::Conflict { expected }),
+        _ => Ok(()),
+    }
+}
+
+fn missing_target(target: &WriteTarget<CatId>) -> Error<io::Error> {
+    target
+        .expected_revision
+        .map_or(Error::NotFound, |expected| Error::Conflict { expected })
+}
+
+fn remove_record(
+    records: &mut Records,
+    target: &WriteTarget<CatId>,
+) -> Result<ServiceRecord<Cats>> {
+    let record = records
+        .get(&target.id)
+        .ok_or_else(|| missing_target(target))?;
+    check_revision(target, record.metadata.revision)?;
+    records.remove(&target.id).ok_or(Error::NotFound)
 }
 
 impl CreateStorage<Cats> for Memory {
@@ -184,36 +214,42 @@ impl CreateStorage<Cats> for Memory {
                 .and_then(|mut records| insert_record(&mut records, input)),
         )
     }
+}
 
+impl CreateManyStorage<Cats> for Memory {
     fn create_many(
         &self,
         inputs: Vec<CreateCat>,
-    ) -> impl Future<Output = BatchResult<ServiceRecord<Cats>, io::Error>> + Send {
+    ) -> impl Future<Output = BatchResult<ServiceReceipt<Cats>, io::Error>> + Send {
         self.batches.fetch_add(1, Ordering::Relaxed);
-        immediate(self.batch(inputs, insert_record))
+        immediate(self.batch(inputs, |records, input| {
+            insert_record(records, input).map(Into::into)
+        }))
     }
 }
 
 impl UpdateStorage<Cats> for Memory {
     fn update(
         &self,
-        id: CatId,
+        target: WriteTarget<CatId>,
         input: NonEmptyString,
     ) -> impl Future<Output = Result<ServiceRecord<Cats>>> + Send {
         self.writes.fetch_add(1, Ordering::Relaxed);
         immediate(
             self.records()
-                .and_then(|mut records| patch_record(&mut records, id, Patch::Set(input))),
+                .and_then(|mut records| patch_record(&mut records, &target, Patch::Set(input))),
         )
     }
+}
 
+impl UpdateManyStorage<Cats> for Memory {
     fn update_many(
         &self,
-        inputs: Vec<(CatId, NonEmptyString)>,
-    ) -> impl Future<Output = BatchResult<ServiceRecord<Cats>, io::Error>> + Send {
+        inputs: Vec<(WriteTarget<CatId>, NonEmptyString)>,
+    ) -> impl Future<Output = BatchResult<ServiceReceipt<Cats>, io::Error>> + Send {
         self.batches.fetch_add(1, Ordering::Relaxed);
         immediate(self.batch(inputs, |records, (id, input)| {
-            patch_record(records, id, Patch::Set(input))
+            patch_record(records, &id, Patch::Set(input)).map(Into::into)
         }))
     }
 }
@@ -221,43 +257,50 @@ impl UpdateStorage<Cats> for Memory {
 impl PatchStorage<Cats> for Memory {
     fn patch(
         &self,
-        id: CatId,
+        target: WriteTarget<CatId>,
         input: Patch<NonEmptyString>,
     ) -> impl Future<Output = Result<ServiceRecord<Cats>>> + Send {
         self.writes.fetch_add(1, Ordering::Relaxed);
         immediate(
             self.records()
-                .and_then(|mut records| patch_record(&mut records, id, input)),
+                .and_then(|mut records| patch_record(&mut records, &target, input)),
         )
     }
+}
 
+impl PatchManyStorage<Cats> for Memory {
     fn patch_many(
         &self,
-        inputs: Vec<(CatId, Patch<NonEmptyString>)>,
-    ) -> impl Future<Output = BatchResult<ServiceRecord<Cats>, io::Error>> + Send {
+        inputs: Vec<(WriteTarget<CatId>, Patch<NonEmptyString>)>,
+    ) -> impl Future<Output = BatchResult<ServiceReceipt<Cats>, io::Error>> + Send {
         self.batches.fetch_add(1, Ordering::Relaxed);
         immediate(self.batch(inputs, |records, (id, input)| {
-            patch_record(records, id, input)
+            patch_record(records, &id, input).map(Into::into)
         }))
     }
 }
 
 impl RemoveStorage<Cats> for Memory {
-    fn remove(&self, id: CatId) -> impl Future<Output = Result<ServiceRecord<Cats>>> + Send {
+    fn remove(
+        &self,
+        target: WriteTarget<CatId>,
+    ) -> impl Future<Output = Result<ServiceRecord<Cats>>> + Send {
         self.writes.fetch_add(1, Ordering::Relaxed);
         immediate(
             self.records()
-                .and_then(|mut records| records.remove(&id).ok_or(Error::NotFound)),
+                .and_then(|mut records| remove_record(&mut records, &target)),
         )
     }
+}
 
+impl RemoveManyStorage<Cats> for Memory {
     fn remove_many(
         &self,
-        ids: Vec<CatId>,
-    ) -> impl Future<Output = BatchResult<ServiceRecord<Cats>, io::Error>> + Send {
+        targets: Vec<WriteTarget<CatId>>,
+    ) -> impl Future<Output = BatchResult<ServiceReceipt<Cats>, io::Error>> + Send {
         self.batches.fetch_add(1, Ordering::Relaxed);
-        immediate(self.batch(ids, |records, id| {
-            records.remove(&id).ok_or(Error::NotFound)
+        immediate(self.batch(targets, |records, target| {
+            remove_record(records, &target).map(Into::into)
         }))
     }
 }
@@ -321,13 +364,11 @@ fn native_batches_preserve_partial_outcomes_and_input_order() {
     ]))
     .expect("batch");
     assert!(
-        matches!(updated.as_slice(), [Ok(record), Err(Error::NotFound)] if record.data.name.as_str() == "Professor Miso")
+        matches!(updated.as_slice(), [Ok(record), Err(Error::NotFound)] if record.id == CatId(2))
     );
     let patched = ready(engine.patch_many(vec![(CatId(1), Patch::Set(name("Captain Mochi")))]))
         .expect("batch");
-    assert!(
-        matches!(patched.as_slice(), [Ok(record)] if record.data.name.as_str() == "Captain Mochi")
-    );
+    assert!(matches!(patched.as_slice(), [Ok(record)] if record.id == CatId(1)));
     let found = ready(engine.get_many(vec![CatId(2), CatId(99), CatId(2)])).expect("batch");
     assert!(
         matches!(found.as_slice(), [Ok(first), Err(Error::NotFound), Ok(last)] if first == last)
@@ -336,6 +377,39 @@ fn native_batches_preserve_partial_outcomes_and_input_order() {
     assert!(matches!(removed.as_slice(), [Ok(_), Err(Error::NotFound)]));
     assert_eq!(storage.writes.load(Ordering::Relaxed), 0);
     assert_eq!(storage.batches.load(Ordering::Relaxed), 4);
+}
+
+#[test]
+fn conditional_targets_are_preserved_for_native_batch_calls() {
+    let engine = ServiceEngine::<Cats, _>::new(Memory::default());
+    let created = ready(engine.create(cat(1, "Mochi"))).expect("create");
+    let future_revision = created
+        .metadata
+        .revision
+        .checked_next()
+        .expect("next revision");
+    let patched = ready(engine.patch_many(vec![(
+        WriteTarget::at_revision(created.id, future_revision),
+        Patch::Set(name("Stale Mochi")),
+    )]))
+    .expect("batch");
+    assert!(
+        matches!(patched.as_slice(), [Err(Error::Conflict { expected })] if *expected == future_revision)
+    );
+    let updated = ready(engine.update_many(vec![(
+        WriteTarget::at_revision(created.id, created.metadata.revision),
+        name("Captain Mochi"),
+    )]))
+    .expect("batch");
+    assert!(matches!(updated.as_slice(), [Ok(record)] if record.id == created.id));
+    let removed = ready(engine.remove_many(vec![
+        WriteTarget::at_revision(created.id, created.metadata.revision),
+        WriteTarget::at_revision(created.id, future_revision),
+    ]))
+    .expect("batch");
+    assert!(
+        matches!(removed.as_slice(), [Err(Error::Conflict { .. }), Ok(record)] if record.id == CatId(1))
+    );
 }
 
 #[test]
@@ -364,9 +438,9 @@ fn interrupted_batches_retain_progress_and_distinguish_unknown_from_unattempted(
     assert!(matches!(outcomes.as_slice(), [
         BatchOutcome::Succeeded(record),
         BatchOutcome::Failed(Error::AlreadyExists),
-        BatchOutcome::Unknown,
+        BatchOutcome::Unknown { candidate: Some(receipt) },
         BatchOutcome::NotAttempted,
-    ] if record.id == CatId(1)));
+    ] if record.id == CatId(1) && receipt.id == CatId(2)));
     assert!(ready(engine.get(&CatId(2))).is_ok());
     assert!(matches!(ready(engine.get(&CatId(3))), Err(Error::NotFound)));
 }

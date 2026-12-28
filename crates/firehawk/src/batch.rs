@@ -10,7 +10,10 @@ pub enum BatchOutcome<T, E> {
     Succeeded(T),
     Failed(Error<E>),
     /// The outcome is unknown; retrying a mutation may repeat it.
-    Unknown,
+    Unknown {
+        /// Recovery information, not a confirmed result. Writes retain their generated/requested ID.
+        candidate: Option<T>,
+    },
     NotAttempted,
 }
 
