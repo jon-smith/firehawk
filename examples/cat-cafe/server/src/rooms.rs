@@ -186,7 +186,7 @@ struct Tile {
 }
 
 impl Tile {
-    const ENTRANCE: Self = Self { x: 4, y: 4 };
+    const ENTRANCE: Self = Self { x: 8, y: 0 };
 
     fn step(self, direction: Direction) -> Self {
         let (x, y) = match direction {
@@ -265,6 +265,7 @@ impl UpsertPolicy<Positions> for PositionPolicy {
 #[derive(Clone, Serialize)]
 struct Avatar {
     id: Uuid,
+    owner: bool,
     tile: Tile,
 }
 
@@ -682,6 +683,7 @@ impl Procedure<Connection> for Enter {
                 .await?;
             Avatar {
                 id: Uuid::new_v4(),
+                owner: room.owned,
                 tile: Tile::ENTRANCE,
             }
         };

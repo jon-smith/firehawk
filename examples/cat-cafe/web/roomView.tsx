@@ -11,36 +11,78 @@ const directions = [
 type Moves = (direction: Direction) => Promise<void>;
 type Renames = (cat: string, name: string) => Promise<void>;
 
+// These transforms align the logical tile axes with the café floorboards.
+function floorPosition(x: number, y: number, offset = 0) {
+  const depth = 65 - x * 1.55 + y * 5.2;
+  return {
+    left: 30 + x * 5.4 + y * 2.6 + offset + '%',
+    top: depth + '%',
+    zIndex: Math.round(depth * 10),
+  };
+}
+
+function Sprite({
+  column,
+  row,
+}: {
+  readonly column: number;
+  readonly row: number;
+}) {
+  return (
+    <span
+      aria-hidden="true"
+      className="sprite"
+      style={{
+        backgroundPosition: (column * 100) / 3 + '% ' + row * 50 + '%',
+      }}
+    />
+  );
+}
+
+function FloorCats({ cats }: { readonly cats: readonly Resident[] }) {
+  return cats.map((cat, index) => (
+    <div
+      key={cat.id}
+      className="floor-cat"
+      style={floorPosition(1 + index * 2, 1 + index)}
+    >
+      <span>{cat.name || cat.kind}</span>
+      <Sprite column={catSprites[cat.kind]} row={0} />
+    </div>
+  ));
+}
+
+function FloorPlayers({ visit }: { readonly visit: Visit }) {
+  const players = visit.players.toSorted((first, second) =>
+    first.id.localeCompare(second.id),
+  );
+  return players.map((avatar) => {
+    const { x, y } = avatar.tile;
+    const neighbors = players.filter(
+      (player) => player.tile.x === x && player.tile.y === y,
+    );
+    const offset = (neighbors.indexOf(avatar) - (neighbors.length - 1) / 2) * 6;
+    const column = avatar.owner ? 0 : 1 + ((avatar.id.codePointAt(0) ?? 0) % 3);
+    const self = avatar.id === visit.avatar;
+    const role = avatar.owner ? 'Owner' : 'Guest';
+    return (
+      <div
+        key={avatar.id}
+        className={self ? 'avatar you' : 'avatar'}
+        style={floorPosition(x, y, offset)}
+      >
+        <span>{self ? 'You · ' + role : role}</span>
+        <Sprite column={column} row={1} />
+      </div>
+    );
+  });
+}
+
 function Floor({ visit }: { readonly visit: Visit }) {
   return (
     <div className="room">
-      {visit.room.cats.map((cat, index) => (
-        <div
-          key={cat.id}
-          className="floor-cat"
-          style={{ left: ((index * 2 + 2.5) / 9) * 100 + '%', top: '30%' }}
-        >
-          <span
-            className="sprite"
-            style={{
-              backgroundPosition: (catSprites[cat.kind] * 100) / 3 + '% 0%',
-            }}
-          />
-          <span>{cat.name || cat.kind}</span>
-        </div>
-      ))}
-      {visit.players.map((avatar) => (
-        <span
-          key={avatar.id}
-          className={'avatar' + (avatar.id === visit.avatar ? ' you' : '')}
-          style={{
-            left: ((avatar.tile.x + 0.5) / 9) * 100 + '%',
-            top: ((avatar.tile.y + 0.5) / 5) * 100 + '%',
-          }}
-        >
-          {avatar.id === visit.avatar ? 'You' : 'Guest'}
-        </span>
-      ))}
+      <FloorCats cats={visit.room.cats} />
+      <FloorPlayers visit={visit} />
     </div>
   );
 }

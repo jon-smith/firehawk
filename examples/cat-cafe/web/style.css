@@ -84,7 +84,8 @@ input {
 .room {
   position: relative;
   isolation: isolate;
-  aspect-ratio: 9 / 5;
+  aspect-ratio: 1585 / 992;
+  container-type: inline-size;
   background: #d4a46e url('./room.png') center / 100% 100%;
   image-rendering: pixelated;
   border: 0.25rem solid #823f30;
@@ -93,37 +94,41 @@ input {
 .floor-cat,
 .avatar {
   position: absolute;
-  transform: translate(-50%, -50%);
-  text-align: center;
-}
-.floor-cat {
   display: grid;
   justify-items: center;
-  font-weight: 600;
+  transform: translate(-50%, -100%);
+  font-size: clamp(0.625rem, 2.4cqw, 0.875rem);
+  font-weight: 700;
+  text-align: center;
+}
+.floor-cat > span:first-child,
+.avatar > span:first-child {
+  border-radius: 0.3rem;
+  padding-inline: 0.3rem;
+  white-space: nowrap;
+}
+.floor-cat > span:first-child {
+  background: #fffaf3;
   color: #341a0d;
 }
-.floor-cat > span:last-child {
-  border-radius: 0.25rem;
-  background: #fffaf3;
-  padding-inline: 0.25rem;
-}
 .sprite {
-  width: clamp(1.6rem, 7vw, 4rem);
+  width: 9cqw;
   aspect-ratio: 1;
   background: url('./sprites.png') 0 0 / 400% 300%;
 }
-.avatar {
-  z-index: 1;
-  padding: 0.15rem 0.3rem;
-  font-weight: 700;
-  font-size: clamp(0.625rem, 2vw, 0.875rem);
+.floor-cat .sprite {
+  margin-bottom: -0.85cqw;
+}
+.avatar .sprite {
+  width: 12cqw;
+  margin-bottom: -0.5cqw;
+}
+.avatar > span:first-child {
   background: #433766;
   color: white;
-  border-radius: 0.35rem;
-  border: 2px solid white;
+  border: 1px solid white;
 }
-.avatar.you {
-  z-index: 2;
+.avatar.you > span:first-child {
   background: #176446;
 }
 .controls {

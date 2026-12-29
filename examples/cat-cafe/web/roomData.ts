@@ -13,6 +13,7 @@ export type Room = {
 };
 export type Avatar = {
   readonly id: string;
+  readonly owner: boolean;
   readonly tile: { readonly x: number; readonly y: number };
 };
 export type Visit = {
@@ -51,11 +52,16 @@ export function readPlayers(value: unknown): readonly Avatar[] {
     if (
       !isObject(avatar) ||
       typeof avatar.id !== 'string' ||
+      typeof avatar.owner !== 'boolean' ||
       !isObject(avatar.tile) ||
       typeof avatar.tile.x !== 'number' ||
       typeof avatar.tile.y !== 'number'
     )
       throw new TypeError('Invalid player');
-    return { id: avatar.id, tile: { x: avatar.tile.x, y: avatar.tile.y } };
+    return {
+      id: avatar.id,
+      owner: avatar.owner,
+      tile: { x: avatar.tile.x, y: avatar.tile.y },
+    };
   });
 }

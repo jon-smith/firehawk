@@ -324,6 +324,16 @@ async fn exercise_rooms(url: &str) -> TestResult<()> {
     assert_eq!(joined.pointer("/room/owned"), Some(&json!(false)));
     assert_eq!(players(&joined, "/players")?.len(), 2);
     let avatar = joined.get("avatar").ok_or("missing avatar")?;
+    let avatars = players(&joined, "/players")?;
+    assert!(avatars.iter().any(
+        |player| player.get("id") == Some(avatar) && player.get("owner") == Some(&json!(false))
+    ));
+    assert!(
+        avatars
+            .iter()
+            .any(|player| player.get("owner") == Some(&json!(true)))
+    );
+    assert_tile(avatars, avatar, 8, 0);
     room_event(&mut owner, &owner_request, "players_updated").await?;
 
     let stepped = room_call(
@@ -334,7 +344,7 @@ async fn exercise_rooms(url: &str) -> TestResult<()> {
     .await?;
     assert_eq!(stepped.get("status"), Some(&json!("ok")));
     let moved = room_event(&mut owner, &owner_request, "players_updated").await?;
-    assert_tile(players(&moved, "/players")?, avatar, 3, 4);
+    assert_tile(players(&moved, "/players")?, avatar, 7, 0);
 
     let denied = rename(&mut visitor, &visitor_request, cat, "Bean").await?;
     assert_eq!(denied.get("error"), Some(&json!("forbidden")));
@@ -347,7 +357,7 @@ async fn exercise_rooms(url: &str) -> TestResult<()> {
     let mut visitor = connect(url, OTHER).await?;
     let resumed = enter(&mut visitor, first_id, &visitor_request).await?;
     assert_eq!(resumed.get("avatar"), Some(avatar));
-    assert_tile(players(&resumed, "/players")?, avatar, 3, 4);
+    assert_tile(players(&resumed, "/players")?, avatar, 7, 0);
     let resumed_event = room_event(&mut owner, &owner_request, "players_updated").await?;
     assert_eq!(players(&resumed_event, "/players")?.len(), 2);
 
@@ -355,7 +365,7 @@ async fn exercise_rooms(url: &str) -> TestResult<()> {
     let switched = enter(&mut visitor, second_id, &new_request).await?;
     assert_eq!(
         switched.pointer("/players/0/tile"),
-        Some(&json!({"x":4,"y":4}))
+        Some(&json!({"x":8,"y":0}))
     );
     assert_ne!(switched.get("avatar"), Some(avatar));
     let remaining = room_event(&mut owner, &owner_request, "players_updated").await?;
@@ -380,8 +390,8 @@ async fn exercise_rooms(url: &str) -> TestResult<()> {
     assert_tile(
         players(&returned, "/players")?,
         returned.get("avatar").ok_or("missing avatar")?,
-        4,
-        4,
+        8,
+        0,
     );
     room_event(&mut owner, &owner_request, "players_updated").await?;
     visitor.close(None).await?;
