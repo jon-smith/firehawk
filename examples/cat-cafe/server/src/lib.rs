@@ -1,5 +1,6 @@
 mod game;
 mod schema;
+pub mod web;
 
 pub use game::{Action, Care, Cat, Game, Turn, TurnRejection};
 

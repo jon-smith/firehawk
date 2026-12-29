@@ -23,6 +23,14 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - name: Test
         run: cargo test --workspace --all-features --locked
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.18.0
+          cache: npm
+          cache-dependency-path: examples/cat-cafe/web/package-lock.json
+      - name: Check Cat Café frontend
+        working-directory: examples/cat-cafe/web
+        run: npm ci && npm run check
       - name: Start MongoDB replica set
         run: |
           docker run -d --rm --name firehawk-mongodb -p 127.0.0.1:27017:27017 mongo:8.0 --replSet firehawk --bind_ip_all --setParameter enableTestCommands=1
@@ -42,6 +50,10 @@ jobs:
         env:
           FIREHAWK_MONGODB_URI: mongodb://127.0.0.1:27017/?directConnection=true
         run: cargo test -p cat-cafe --test mongodb --locked -- --ignored
+      - name: Test Cat Café WebSocket
+        env:
+          FIREHAWK_MONGODB_URI: mongodb://127.0.0.1:27017/?directConnection=true
+        run: cargo test -p cat-cafe --test websocket --locked -- --ignored
       - name: Stop MongoDB
         if: always()
         run: docker stop firehawk-mongodb || true

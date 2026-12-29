@@ -50,7 +50,9 @@ The derive generates `CatCreate`, `CatUpdate`, `CatPatch` and `CatFilter`. Immut
 
 Use `request.modify(target, transform)` for a guarded server-side transformation, or declare an `UpdateMethod` and invoke `request.call::<Method>(input)`. Methods require a `MethodPolicy` opt-in, authorised reads and ordinary update checks. Rejected transformations do not write. Successful ones read once and write against the observed record.
 
-Cat Café in `examples/cat-cafe/server` demonstrates generated schemas and a custom method. The core service tests exercise an in-memory adapter. Rustup installs the pinned toolchain, Clippy, and rustfmt automatically.
+`firehawk-ws` provides a bounded JSON request/response transport over Axum WebSockets. Explicitly register typed procedures, supply an authenticated connection context, and call the same service engine used by internal callers. Responses correlate by request ID; disconnects may leave writes with unknown outcomes and are never automatically replayed.
+
+[Cat Café](docs/cat-cafe.md) demonstrates generated schemas, a custom method and a browser connected over WebSocket. The core service tests exercise an in-memory adapter. Rustup installs the pinned toolchain, Clippy, and rustfmt automatically.
 
 ```sh
 cargo build --workspace --all-targets --all-features --locked

@@ -420,3 +420,9 @@ dialog button {
     animation: none !important;
   }
 }
+
+.connection {
+  max-width: 32rem;
+  padding: 2rem;
+  text-align: center;
+}

@@ -1,10 +1,9 @@
 import '@fontsource/pixelify-sans/700.css';
-import { useEffect, useReducer, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { type CafeState, interact, startCafe } from './cafe.ts';
+import { type CafeState } from './cafe.ts';
 import {
-  type Action,
   type Care,
   type Cat,
   care,
@@ -14,6 +13,7 @@ import {
   visitor,
 } from './game.ts';
 import './style.css';
+import { useCafe } from './useCafe.ts';
 
 const questions = {
   Mochi: 'Which cat likes to play?',
@@ -58,56 +58,41 @@ function feedback(state: CafeState): string {
   return need ? selected + ' ' + hints[need] : selected + ' is ready!';
 }
 
-function useCafe() {
-  const [state, dispatch] = useReducer(interact, undefined, () => startCafe());
+function useGame() {
+  const controller = useCafe();
+  const { state, notice } = controller;
+  if (!state) return { game: null, error: controller.error };
   const { shift, selected, number, interaction } = state;
   const moving = interaction.kind === 'moving' ? interaction.action : undefined;
-
-  useEffect(() => {
-    const timer =
-      interaction.kind === 'moving'
-        ? window.setTimeout(
-            () => {
-              dispatch({ kind: 'finishMove' });
-            },
-            window.matchMedia('(prefers-reduced-motion: reduce)').matches
-              ? 0
-              : 1200,
-          )
-        : null;
-    return () => {
-      if (timer !== null) window.clearTimeout(timer);
-    };
-  }, [interaction]);
-
   return {
-    shift,
-    selected,
-    number,
-    moving,
-    help: interaction.kind === 'help',
-    guest: visitor(shift),
-    need: shift.needs[selected],
-    message: feedback(state),
-    select: (cat: Cat) => {
-      dispatch({ kind: 'select', cat });
-    },
-    act: (action: Action) => {
-      dispatch({ kind: 'act', action });
-    },
-    showHelp: () => {
-      dispatch({ kind: 'showHelp' });
-    },
-    dismissOverlay: () => {
-      dispatch({ kind: 'dismissOverlay' });
+    error: controller.error,
+    game: {
+      shift,
+      selected,
+      number,
+      moving,
+      busy: interaction.kind === 'moving' || interaction.kind === 'waiting',
+      help: interaction.kind === 'help',
+      guest: visitor(shift),
+      need: shift.needs[selected],
+      message:
+        interaction.kind === 'waiting'
+          ? 'Checking your turn…'
+          : (notice ?? feedback(state)),
+      select: controller.select,
+      act: controller.act,
+      showHelp: controller.showHelp,
+      dismissOverlay: controller.dismissOverlay,
     },
   };
 }
 
-type Props = { readonly game: Readonly<ReturnType<typeof useCafe>> };
+type Props = {
+  readonly game: Readonly<NonNullable<ReturnType<typeof useGame>['game']>>;
+};
 
 function Header({ game }: Props) {
-  const { number, shift, moving, showHelp } = game;
+  const { number, shift, busy, showHelp } = game;
   return (
     <header>
       <b>☀ Shift {number}</b>
@@ -118,11 +103,7 @@ function Header({ game }: Props) {
           </span>
         ))}
       </b>
-      <button
-        aria-label="How to play"
-        aria-disabled={Boolean(moving)}
-        onClick={showHelp}
-      >
+      <button aria-label="How to play" aria-disabled={busy} onClick={showHelp}>
         ?
       </button>
     </header>
@@ -130,7 +111,7 @@ function Header({ game }: Props) {
 }
 
 function Cats({ game }: Props) {
-  const { selected, shift, moving, select } = game;
+  const { selected, shift, moving, busy, select } = game;
   return (
     <>
       {cats.map((cat) => {
@@ -144,7 +125,7 @@ function Cats({ game }: Props) {
             }
             key={cat}
             aria-pressed={active}
-            aria-disabled={Boolean(moving)}
+            aria-disabled={busy}
             onClick={() => {
               select(cat);
             }}
@@ -160,7 +141,7 @@ function Cats({ game }: Props) {
 }
 
 function Room({ game }: Props) {
-  const { selected, act, guest, moving, shift, need } = game;
+  const { selected, act, guest, busy, shift, need } = game;
   return (
     <div className="room">
       <div className="rug" />
@@ -170,7 +151,7 @@ function Room({ game }: Props) {
           key={action}
           className={'object ' + action}
           aria-label={action + ' ' + selected}
-          aria-disabled={Boolean(moving)}
+          aria-disabled={busy}
           onClick={() => {
             act(action);
           }}
@@ -180,15 +161,15 @@ function Room({ game }: Props) {
       ))}
       {guest && (
         <button
-          className={'visitor' + (!need && !moving ? ' ready' : '')}
+          className={'visitor' + (!need && !busy ? ' ready' : '')}
           aria-label={'Introduce ' + selected}
-          aria-disabled={Boolean(moving)}
+          aria-disabled={busy}
           onClick={() => {
             act('Introduce');
           }}
         >
           <Sprite tile={4 + (shift.visits.length % 4)} />
-          {!need && !moving && <strong>Introduce</strong>}
+          {!need && !busy && <strong>Introduce</strong>}
         </button>
       )}
     </div>
@@ -196,7 +177,7 @@ function Room({ game }: Props) {
 }
 
 function Toolbar({ game }: Props) {
-  const { selected, act, message, moving } = game;
+  const { selected, act, message, busy } = game;
   return (
     <footer>
       <div className="info">
@@ -209,7 +190,7 @@ function Toolbar({ game }: Props) {
       {care.map((action) => (
         <button
           key={action}
-          aria-disabled={Boolean(moving)}
+          aria-disabled={busy}
           onClick={() => {
             act(action);
           }}
@@ -259,8 +240,17 @@ function Overlay({ game }: Props) {
   );
 }
 
-function Cafe() {
-  const game = useCafe();
+function CafeSession({ retry }: { readonly retry: () => void }) {
+  const { game, error } = useGame();
+  if (error !== null || !game) {
+    return (
+      <section className="connection">
+        <h1>Cat Café</h1>
+        <output>{error ?? 'Opening your café…'}</output>
+        {error !== null && <button onClick={retry}>Reconnect</button>}
+      </section>
+    );
+  }
   return (
     <main>
       <div className="game">
@@ -275,6 +265,18 @@ function Cafe() {
       </div>
       {(game.help || !game.guest) && <Overlay game={game} />}
     </main>
+  );
+}
+
+function Cafe() {
+  const [attempt, setAttempt] = useState(0);
+  return (
+    <CafeSession
+      key={attempt}
+      retry={() => {
+        setAttempt((value) => value + 1);
+      }}
+    />
   );
 }
 

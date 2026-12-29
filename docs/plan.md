@@ -1,6 +1,6 @@
 # Firehawk plan
 
-Status: phases 0–3 merged; phase 4 implemented and locally reviewed on cat-cafe; live MongoDB verification pending. Source: “Plan Rust Framework” discussion and subsequent project setup. Resolve decisions within the phase they affect, before implementing dependent behaviour.
+Status: phases 0–3 merged; phases 4–5 implemented on cat-cafe; live MongoDB and WebSocket verification pending. Source: “Plan Rust Framework” discussion and subsequent project setup. Resolve decisions within the phase they affect, before implementing dependent behaviour.
 
 ## Phases
 
@@ -133,3 +133,12 @@ These are proposals, not accepted defaults. The earlier transaction-log, MongoDB
 - Cat Café uses generated shift inputs and an owner channel, plus a typed play-turn method. Raw replacements still require a legal transition and an explicit revision. The frontend remains local until phase 5.
 - Scope: custom methods currently cover guarded single-record updates. Transport routing, portable wire schema/type registration, and more general custom operations remain to be designed as concrete consumers require them. Arbitrary query combinations are not subscription declarations.
 - Reviewed the shared update lifecycle, immutable channel enforcement, nullable input semantics, generated MongoDB mappings and method authorisation. Formatting, strict Clippy, workspace build, 42 workspace tests/doctests and the no-default-features core tests passed. The 21 live MongoDB tests remain unverified locally.
+
+## Phase 5 progress
+
+- Added `firehawk-ws` as an Axum/Tokio transport boundary. Applications register typed procedures explicitly; the router decodes their inputs, dispatches with an application-supplied authenticated context and serializes their outputs. Cat Café exposes open, get and play-turn through the existing service policies, not raw record mutation.
+- Initial JSON protocol: `{id, route, input}` requests; `{id, status: "ok", result}` or `{id, status: "error", error}` responses. IDs correlate concurrent requests independently of completion order. Malformed envelopes return a null ID and `invalid_request`; duplicate in-flight IDs terminate the connection. Error codes do not expose backend or policy failure details.
+- Starting limits: 64 KiB inbound messages and frames, 16 concurrent requests per connection, five seconds to authenticate or send. Accepted calls finish after connection loss; the result can be unknown. No implicit write retries, cancellation protocol or idempotency keys. A disconnected create may leave an orphan record.
+- Cat Café uses a browser-generated random UUIDv4 bearer token as anonymous possession-based identity. The server derives its owner ID from the token's SHA-256 hash, checks the configured origin and never includes ownership in the game response. This is a local example, not account authentication. The browser stores the shift ID, resumes it after refresh and reloads on revision conflict. Revisions travel as decimal strings to preserve precision in JavaScript. Animations remain local, but outcomes and the visitor come from the server.
+- Added a runnable local server, Vite WebSocket proxy, browser response-correlation and state tests, and an ignored live WebSocket/MongoDB test wired into CI. Subscriptions and automatic recovery remain phases 6–7; generated wire schemas/client APIs and broader CRUD/bulk route registration remain later work. These protocol choices are starting defaults for review, not a compatibility promise.
+- Reviewed request correlation, bounded concurrency, identity scoping, revision precision and stale/disconnected client state. Formatting, strict Clippy, workspace build, 44 Rust tests/doctests, no-default-features core tests and six browser-side tests plus type checking/build passed. The 22 live MongoDB/WebSocket tests require a network-capable environment and remain unverified locally.

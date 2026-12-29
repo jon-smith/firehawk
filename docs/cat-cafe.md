@@ -24,7 +24,7 @@ Build a retro isometric pixel-art browser game for touch, mouse and keyboard. A 
 
 1. Prototype one room, three cats and one visitor in React, TypeScript and Vite. Layer the room, furniture, moving sprites and controls separately. Use positioned DOM buttons, nearest-neighbour scaling and stepped CSS animations. Mark walkable tiles, route around furniture and sort sprites by foot position for correct overlap. Keep game rules separate from rendering. Start with placeholder sprites. Verify a new player can earn the first heart unaided, recover a tired cat and replay a full shift. Then finish the pixel art.
 2. Implement a Rust Firehawk service with one record per shift. Store owner, cats, current request and progress together. Use typed actions and server-side rules. Derive progress from completed visits. Allow only the owner to play. Persist each turn with a revision guard. Keep animation timing local.
-3. Generated schemas and typed custom methods are implemented in phase 4. In phase 5 connect the browser through WebSocket request/response. Resume after refresh. Test two tabs attempting the same turn and refresh stale state on conflict. Check another player cannot read or change the shift.
+3. Generated schemas and typed custom methods are implemented in phase 4. Phase 5 connects the browser through WebSocket request/response, resumes after refresh and reloads stale state on conflict. A live integration test covers two clients attempting the same turn and another player being denied access.
 4. In phases 6–7 subscribe to the shift and recover on reconnect over the same WebSocket connection. In phase 8 replace handwritten requests with the generated TypeScript client. REST is not required for Cat Café.
 5. Run npm run check in examples/cat-cafe/web. Add type checking and the Vite build to that script with the prototype. Verify touch, keyboard, phone and desktop layouts. Keep framework bulk and transaction coverage in adapter tests.
 
@@ -39,6 +39,24 @@ cargo test -p cat-cafe --locked
 FIREHAWK_MONGODB_URI='mongodb://127.0.0.1:27017/?directConnection=true' cargo test -p cat-cafe --test mongodb --locked -- --ignored
 ```
 
-The frontend still runs locally until WebSocket integration in phase 5. No network transport or authentication integration is implemented yet.
+The browser now uses the server for every turn. Run MongoDB locally, then start the server and Vite in separate terminals:
+
+```sh
+cargo run -p cat-cafe --locked
+```
+
+```sh
+cd examples/cat-cafe/web
+npm ci
+npm run dev
+```
+
+Open http://localhost:5173. The WebSocket server binds to 127.0.0.1:3001 and Vite proxies `/ws`. Set `FIREHAWK_MONGODB_URI` to change the database connection, or `CAT_CAFE_ORIGIN` to allow a different browser origin. The default database is `cat_cafe`.
+
+The browser keeps a random anonymous bearer token and shift ID in local storage. Refresh resumes the shift; another tab sharing that identity can conflict and refresh. Connection loss requires explicit reconnect; unconfirmed writes are never replayed. Clearing browser storage loses access to the old shift. The local example is not production authentication; deployment requires TLS and an appropriate identity provider.
+
+```sh
+FIREHAWK_MONGODB_URI='mongodb://127.0.0.1:27017/?directConnection=true' cargo test -p cat-cafe --test websocket --locked -- --ignored
+```
 
 Later options include rearrangeable furniture, additional cats and shared shifts with multiple player avatars. Keep these outside the first playable build.
