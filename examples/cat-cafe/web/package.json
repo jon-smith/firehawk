@@ -10,13 +10,25 @@
     "lint:fix": "oxlint --fix",
     "format": "prettier . --write",
     "format:check": "prettier . --check",
-    "check": "npm run format:check && npm run lint"
+    "check": "npm run format:check && npm run lint && npm test && npm run build",
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "test": "node --test *.test.ts"
   },
   "devDependencies": {
     "@trivago/prettier-plugin-sort-imports": "6.0.2",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
     "oxlint": "1.100.0",
     "oxlint-tsgolint": "7.1.2000",
     "prettier": "3.9.5",
-    "typescript": "7.0.2"
+    "typescript": "7.0.2",
+    "vite": "^8.4.6"
+  },
+  "dependencies": {
+    "@fontsource/pixelify-sans": "^6.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }
