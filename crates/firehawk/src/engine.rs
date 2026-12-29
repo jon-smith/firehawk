@@ -512,6 +512,26 @@ where
     Ok(())
 }
 
+impl<S, A, P> ServiceRequest<'_, S, A, P>
+where
+    S: crate::UpsertService,
+    A: crate::UpsertStorage<S>,
+    P: crate::UpsertPolicy<S>,
+{
+    pub async fn upsert(
+        &self,
+        id: S::Id,
+        condition: crate::UpsertCondition,
+        input: S::Upsert,
+    ) -> Result<ServiceRecord<S>, Error<A::Error>> {
+        S::validate_upsert(&id, &input).map_err(Error::Validation)?;
+        self.policy
+            .before_upsert(self.context, &id, condition, &input)
+            .await?;
+        self.storage.upsert(id, condition, input).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::{

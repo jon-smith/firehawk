@@ -20,7 +20,7 @@ async fn send(socket: &mut Socket, value: Value) -> TestResult<()> {
 }
 
 async fn receive(socket: &mut Socket) -> TestResult<Value> {
-    let message = tokio::time::timeout(std::time::Duration::from_secs(10), socket.next())
+    let message = tokio::time::timeout(std::time::Duration::from_secs(15), socket.next())
         .await?
         .ok_or("connection closed")??;
     Ok(serde_json::from_str(message.to_text()?)?)
@@ -185,5 +185,185 @@ async fn exercise_subscription(
         other.get("result")
     );
 
+    Ok(())
+}
+
+async fn room_call(socket: &mut Socket, route: &str, input: Value) -> TestResult<Value> {
+    send(
+        socket,
+        json!({"id":route,"route":format!("cafes.{route}"),"input":input}),
+    )
+    .await?;
+    loop {
+        let response = receive(socket).await?;
+        if response.get("id") == Some(&json!(route)) {
+            return Ok(response);
+        }
+        assert!(response.get("event").is_some(), "{response}");
+    }
+}
+
+async fn room_event(socket: &mut Socket, request: &str, event: &str) -> TestResult<Value> {
+    loop {
+        let response = receive(socket).await?;
+        assert_eq!(
+            response.get("request").and_then(Value::as_str),
+            Some(request)
+        );
+        if response.get("event").and_then(Value::as_str) == Some(event) {
+            return Ok(response);
+        }
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires local socket binding and FIREHAWK_MONGODB_URI"]
+async fn shared_cafes_scope_movement_names_and_reconnects() -> TestResult<()> {
+    let client = Client::with_uri_str(std::env::var("FIREHAWK_MONGODB_URI")?).await?;
+    let database = client.database(&format!("cat_cafe_rooms_{}", ObjectId::new().to_hex()));
+    let cafe = Cafe::new(&database).await?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("ws://{}/ws", listener.local_addr()?);
+    let app = web::app(cafe, ORIGIN.into())?;
+    let server = tokio::spawn(async move { axum::serve(listener, app).await });
+    let result = exercise_rooms(&url).await;
+    if result.is_ok() {
+        let positions = database.collection::<mongodb::bson::Document>("cafe_positions");
+        let visitor = positions
+            .find_one(mongodb::bson::doc! {"_meta.revision": {"$gte": 4_i64}})
+            .await?
+            .ok_or("missing persisted visitor position")?;
+        assert!(!visitor.contains_key("_history"));
+        assert!(visitor.get_document("data")?.contains_key("tile"));
+    }
+    server.abort();
+    database.drop().await?;
+    result
+}
+
+fn players<'a>(value: &'a Value, pointer: &str) -> TestResult<&'a [Value]> {
+    value
+        .pointer(pointer)
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .ok_or_else(|| "missing players".into())
+}
+
+fn assert_tile(players: &[Value], avatar: &Value, x: u8, y: u8) {
+    assert!(players.iter().any(|player| player.get("id") == Some(avatar)
+        && player.get("tile") == Some(&json!({"x": x, "y": y}))));
+}
+
+async fn enter(socket: &mut Socket, cafe: &Value, request: &str) -> TestResult<Value> {
+    let response = room_call(socket, "subscribe", json!({"cafe":cafe,"request":request})).await?;
+    response
+        .get("result")
+        .cloned()
+        .ok_or_else(|| format!("subscribe failed: {response}").into())
+}
+
+async fn rename(socket: &mut Socket, request: &str, cat: &Value, name: &str) -> TestResult<Value> {
+    room_call(
+        socket,
+        "rename",
+        json!({"request":request,"cat":cat,"name":name}),
+    )
+    .await
+}
+
+async fn exercise_rooms(url: &str) -> TestResult<()> {
+    let mut owner = connect(url, OWNER).await?;
+    let mut visitor = connect(url, OTHER).await?;
+    let first = room_call(&mut owner, "create", json!({"name":"First"})).await?;
+    let second = room_call(&mut owner, "create", json!({"name":"Second"})).await?;
+    let first_id = first.pointer("/result/id").ok_or("missing café")?;
+    let second_id = second.pointer("/result/id").ok_or("missing café")?;
+    let cat = first.pointer("/result/cats/0/id").ok_or("missing cat")?;
+    assert_eq!(
+        first
+            .pointer("/result/cats")
+            .and_then(Value::as_array)
+            .map(Vec::len),
+        Some(3)
+    );
+    let page = room_call(&mut visitor, "list", json!({})).await?;
+    assert_eq!(
+        page.pointer("/result/items")
+            .and_then(Value::as_array)
+            .map(Vec::len),
+        Some(2)
+    );
+
+    let owner_request = uuid::Uuid::new_v4().to_string();
+    let visitor_request = uuid::Uuid::new_v4().to_string();
+    let opened = enter(&mut owner, first_id, &owner_request).await?;
+    assert_eq!(opened.pointer("/room/owned"), Some(&json!(true)));
+    let joined = enter(&mut visitor, first_id, &visitor_request).await?;
+    assert_eq!(joined.pointer("/room/owned"), Some(&json!(false)));
+    assert_eq!(players(&joined, "/players")?.len(), 2);
+    let avatar = joined.get("avatar").ok_or("missing avatar")?;
+    room_event(&mut owner, &owner_request, "players_updated").await?;
+
+    let stepped = room_call(
+        &mut visitor,
+        "move",
+        json!({"request":visitor_request,"direction":"Left"}),
+    )
+    .await?;
+    assert_eq!(stepped.get("status"), Some(&json!("ok")));
+    let moved = room_event(&mut owner, &owner_request, "players_updated").await?;
+    assert_tile(players(&moved, "/players")?, avatar, 3, 4);
+
+    let denied = rename(&mut visitor, &visitor_request, cat, "Bean").await?;
+    assert_eq!(denied.get("error"), Some(&json!("forbidden")));
+    let renamed = rename(&mut owner, &owner_request, cat, "Bean").await?;
+    assert_eq!(renamed.get("status"), Some(&json!("ok")));
+    let named = room_event(&mut visitor, &visitor_request, "room_updated").await?;
+    assert_eq!(named.pointer("/room/cats/0/name"), Some(&json!("Bean")));
+
+    visitor.close(None).await?;
+    let mut visitor = connect(url, OTHER).await?;
+    let resumed = enter(&mut visitor, first_id, &visitor_request).await?;
+    assert_eq!(resumed.get("avatar"), Some(avatar));
+    assert_tile(players(&resumed, "/players")?, avatar, 3, 4);
+    let resumed_event = room_event(&mut owner, &owner_request, "players_updated").await?;
+    assert_eq!(players(&resumed_event, "/players")?.len(), 2);
+
+    let new_request = uuid::Uuid::new_v4().to_string();
+    let switched = enter(&mut visitor, second_id, &new_request).await?;
+    assert_eq!(
+        switched.pointer("/players/0/tile"),
+        Some(&json!({"x":4,"y":4}))
+    );
+    assert_ne!(switched.get("avatar"), Some(avatar));
+    let remaining = room_event(&mut owner, &owner_request, "players_updated").await?;
+    assert_eq!(players(&remaining, "/players")?.len(), 1);
+
+    let stale = room_call(
+        &mut visitor,
+        "move",
+        json!({"request":visitor_request,"direction":"Right"}),
+    )
+    .await?;
+    assert_eq!(stale.get("error"), Some(&json!("conflict")));
+    let renamed = rename(&mut owner, &owner_request, cat, "Biscuit").await?;
+    assert_eq!(renamed.get("status"), Some(&json!("ok")));
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(150), visitor.next())
+            .await
+            .is_err()
+    );
+
+    let returned = enter(&mut visitor, first_id, &visitor_request).await?;
+    assert_tile(
+        players(&returned, "/players")?,
+        returned.get("avatar").ok_or("missing avatar")?,
+        4,
+        4,
+    );
+    room_event(&mut owner, &owner_request, "players_updated").await?;
+    visitor.close(None).await?;
+    let expired = room_event(&mut owner, &owner_request, "players_updated").await?;
+    assert_eq!(players(&expired, "/players")?.len(), 1);
     Ok(())
 }

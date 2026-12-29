@@ -25,7 +25,7 @@ pub use model::{
 };
 pub use policy::{
     Existing, PatchCheck, Policy, PolicyError, RemoveCheck, StateRequirement, UpdateCheck,
-    WriteCheck,
+    UpsertPolicy, WriteCheck,
 };
 pub use schema::{
     FieldMetadata, Schema, SchemaMetadata, SchemaService, SubscriptionChannel, SubscriptionSchema,
@@ -33,8 +33,9 @@ pub use schema::{
 };
 pub use service::{
     AtomicStorage, CreateManyStorage, CreateStorage, Page, PatchManyStorage, PatchStorage, Query,
-    RemoveManyStorage, RemoveStorage, Service, ServicePage, ServiceQuery, ServiceReceipt,
-    ServiceRecord, Storage, UpdateManyStorage, UpdateStorage,
+    RemoveManyStorage, RemoveStorage, RevisionHistory, Service, ServicePage, ServiceQuery,
+    ServiceReceipt, ServiceRecord, Storage, UpdateManyStorage, UpdateStorage, UpsertCondition,
+    UpsertService, UpsertStorage,
 };
 
 #[doc(hidden)]

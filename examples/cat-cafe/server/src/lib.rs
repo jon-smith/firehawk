@@ -1,4 +1,5 @@
 mod game;
+mod rooms;
 mod schema;
 pub mod web;
 
@@ -82,6 +83,7 @@ pub enum TurnOutcome {
 type CafeStorage = PublishingStorage<Shifts, MongoStorage<Shifts>>;
 
 pub struct Cafe {
+    world: Arc<rooms::World>,
     publication: Arc<PublicationCoordinator<Shifts>>,
     engine: ServiceEngine<Shifts, CafeStorage, OwnerPolicy>,
 }
@@ -93,6 +95,7 @@ impl Cafe {
         let storage =
             PublishingStorage::new(MongoStorage::new(database).await?, Arc::clone(&publication));
         Ok(Self {
+            world: Arc::new(rooms::World::new(database).await?),
             publication,
             engine: ServiceEngine::new(storage, OwnerPolicy),
         })

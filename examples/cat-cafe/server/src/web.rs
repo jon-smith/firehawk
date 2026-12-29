@@ -15,7 +15,7 @@ use firehawk::{
     subscription::{Change, Feed},
 };
 use firehawk_ws::{Procedure, Router, RpcError};
-use futures_util::stream;
+use futures_util::{StreamExt, stream};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::mpsc;
@@ -26,9 +26,11 @@ use crate::{
     TurnRejection, schema::Shifts,
 };
 
-struct Connection {
-    cafe: Arc<Cafe>,
-    player: PlayerId,
+pub(crate) struct Connection {
+    pub(crate) cafe: Arc<Cafe>,
+    pub(crate) player: PlayerId,
+    pub(crate) id: Uuid,
+    pub(crate) rooms: mpsc::Sender<crate::rooms::RoomFeed>,
     subscriptions: mpsc::Sender<Subscription>,
 }
 
@@ -84,14 +86,33 @@ async fn connect(
             return;
         };
         let (subscriptions, changes) = mpsc::channel(1);
-        let events = shift_events(changes, player.clone());
+        let (rooms, room_feeds) = mpsc::channel(1);
+        let events = stream::select(
+            shift_events(changes, player.clone()).map(Event::Shift),
+            crate::rooms::events(room_feeds, Arc::clone(&app.cafe), player.clone())
+                .map(Event::Room),
+        );
         let context = Connection {
             cafe: app.cafe,
             player,
             subscriptions,
+            id: Uuid::new_v4(),
+            rooms,
         };
         firehawk_ws::serve_with_events(socket, &app.routes, &context, events).await;
+        context
+            .cafe
+            .world
+            .disconnected(context.player, context.id)
+            .await;
     })
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Event {
+    Shift(ShiftEvent),
+    Room(crate::rooms::RoomEvent),
 }
 
 #[derive(Serialize)]
@@ -316,6 +337,7 @@ impl Procedure<Connection> for PlayTurn {
 /// Local example: the random bearer token represents an anonymous player, not an account.
 pub fn app(cafe: Cafe, origin: String) -> Result<HttpRouter, firehawk_ws::DuplicateRoute> {
     let mut routes = Router::default();
+    crate::rooms::register(&mut routes)?;
     routes.register::<OpenShift>()?;
     routes.register::<GetShift>()?;
     routes.register::<SubscribeShift>()?;

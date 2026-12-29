@@ -968,3 +968,118 @@ mod subscription;
 
 #[cfg(feature = "subscriptions")]
 mod routing;
+
+#[derive(Clone, Serialize, Deserialize)]
+struct UpsertRecord {
+    value: String,
+}
+
+struct HistoryRecords;
+
+impl Service for HistoryRecords {
+    type Id = String;
+    type Data = UpsertRecord;
+    type Create = ();
+    type Update = ();
+    type Patch = ();
+    type Filter = std::convert::Infallible;
+    type Order = ();
+    type Cursor = String;
+}
+
+impl MongoSchema for HistoryRecords {
+    const COLLECTION: &'static str = "upsert_history";
+
+    fn query(
+        filter: Self::Filter,
+        (): (),
+        _: Option<String>,
+    ) -> std::result::Result<MongoQuery, MongoError> {
+        match filter {}
+    }
+
+    fn cursor(record: &ServiceRecord<Self>) -> String {
+        record.id.clone()
+    }
+}
+
+impl firehawk::UpsertService for HistoryRecords {
+    type Upsert = UpsertRecord;
+
+    const REVISION_HISTORY: firehawk::RevisionHistory = firehawk::RevisionHistory::Retained;
+}
+
+impl firehawk_mongo::MongoUpsertSchema for HistoryRecords {
+    fn upsert_data(input: UpsertRecord) -> UpsertRecord {
+        input
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires FIREHAWK_MONGODB_URI pointing to an isolated MongoDB instance"]
+async fn upsert_conditions_and_history_are_atomic() -> Result<()> {
+    use firehawk::{UpsertCondition, UpsertStorage};
+
+    let database = database().await?;
+    let storage = MongoStorage::<HistoryRecords>::new(&database).await?;
+    let id = "position".to_owned();
+    let input = |value: &str| UpsertRecord {
+        value: value.to_owned(),
+    };
+    let expected = UpsertCondition::AtRevision(Revision::INITIAL);
+    assert!(matches!(
+        storage.upsert(id.clone(), expected, input("missing")).await,
+        Err(Error::Conflict { .. })
+    ));
+    let created = storage
+        .upsert(id.clone(), UpsertCondition::OnlyIfAbsent, input("initial"))
+        .await?;
+    assert_eq!(created.metadata.revision, Revision::INITIAL);
+    assert!(matches!(
+        storage
+            .upsert(
+                id.clone(),
+                UpsertCondition::OnlyIfAbsent,
+                input("duplicate")
+            )
+            .await,
+        Err(Error::AlreadyExists)
+    ));
+    let (first, second) = tokio::join!(
+        storage.upsert(id.clone(), expected, input("first")),
+        storage.upsert(id.clone(), expected, input("second")),
+    );
+    let ((Ok(latest), Err(Error::Conflict { .. })) | (Err(Error::Conflict { .. }), Ok(latest))) =
+        (first, second)
+    else {
+        return Err("expected one conditional winner".into());
+    };
+    let final_record = storage
+        .upsert(id.clone(), UpsertCondition::Unconditional, input("final"))
+        .await?;
+    assert_eq!(final_record.metadata.revision.get(), 3);
+    assert_eq!(
+        final_record.metadata.incarnation,
+        created.metadata.incarnation
+    );
+    let stored = database
+        .collection::<Document>("upsert_history")
+        .find_one(doc! {"_id":id})
+        .await?
+        .ok_or("missing record")?;
+    assert_eq!(stored.get_document("data")?.get_str("value")?, "final");
+    let history = stored.get_array("_history")?;
+    let values = history
+        .iter()
+        .map(|entry| {
+            Ok(entry
+                .as_document()
+                .ok_or("invalid history")?
+                .get_document("data")?
+                .get_str("value")?)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    assert_eq!(values, ["initial", latest.data.value.as_str()]);
+    database.drop().await?;
+    Ok(())
+}

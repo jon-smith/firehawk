@@ -1,0 +1,61 @@
+import { isObject } from './rpc.ts';
+
+export type Resident = {
+  readonly id: string;
+  readonly kind: 'Tabby' | 'Calico' | 'Tuxedo';
+  readonly name: string;
+};
+export type Room = {
+  readonly id: string;
+  readonly name: string;
+  readonly owned: boolean;
+  readonly cats: readonly Resident[];
+};
+export type Avatar = {
+  readonly id: string;
+  readonly tile: { readonly x: number; readonly y: number };
+};
+export type Visit = {
+  readonly room: Room;
+  readonly request: string;
+  readonly avatar: string;
+  readonly players: readonly Avatar[];
+};
+export type Direction = 'Up' | 'Down' | 'Left' | 'Right';
+
+export function readRoom(value: unknown): Room {
+  if (
+    !isObject(value) ||
+    typeof value.id !== 'string' ||
+    typeof value.name !== 'string' ||
+    typeof value.owned !== 'boolean' ||
+    !Array.isArray(value.cats)
+  )
+    throw new TypeError('Invalid café');
+  const cats = value.cats.map((cat: unknown): Resident => {
+    if (
+      !isObject(cat) ||
+      typeof cat.id !== 'string' ||
+      typeof cat.name !== 'string' ||
+      (cat.kind !== 'Tabby' && cat.kind !== 'Calico' && cat.kind !== 'Tuxedo')
+    )
+      throw new TypeError('Invalid cat');
+    return { id: cat.id, name: cat.name, kind: cat.kind };
+  });
+  return { id: value.id, name: value.name, owned: value.owned, cats };
+}
+
+export function readPlayers(value: unknown): readonly Avatar[] {
+  if (!Array.isArray(value)) throw new TypeError('Invalid players');
+  return value.map((avatar: unknown): Avatar => {
+    if (
+      !isObject(avatar) ||
+      typeof avatar.id !== 'string' ||
+      !isObject(avatar.tile) ||
+      typeof avatar.tile.x !== 'number' ||
+      typeof avatar.tile.y !== 'number'
+    )
+      throw new TypeError('Invalid player');
+    return { id: avatar.id, tile: { x: avatar.tile.x, y: avatar.tile.y } };
+  });
+}
