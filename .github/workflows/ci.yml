@@ -38,6 +38,10 @@ jobs:
         env:
           FIREHAWK_MONGODB_URI: mongodb://127.0.0.1:27017/?directConnection=true
         run: cargo test -p firehawk-mongo --test mongodb --locked -- --ignored
+      - name: Test Cat Café service
+        env:
+          FIREHAWK_MONGODB_URI: mongodb://127.0.0.1:27017/?directConnection=true
+        run: cargo test -p cat-cafe --test mongodb --locked -- --ignored
       - name: Stop MongoDB
         if: always()
         run: docker stop firehawk-mongodb || true

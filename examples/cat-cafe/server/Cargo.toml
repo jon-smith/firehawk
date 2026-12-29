@@ -1,0 +1,18 @@
+[package]
+name = "cat-cafe"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+firehawk = { path = "../../../crates/firehawk", features = ["serde"] }
+firehawk-mongo = { path = "../../../crates/firehawk-mongo" }
+mongodb = "3.11"
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+
+[lints]
+workspace = true

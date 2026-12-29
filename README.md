@@ -6,8 +6,9 @@ Planned capabilities:
 
 - Typed CRUD, bulk operations, and operation-specific hooks.
 - Storage-independent services, with MongoDB as the first adapter.
-- REST APIs and WebSocket subscriptions with projections and reconnect recovery.
-- Generated TypeScript and Rust/WASM clients, plus OpenAPI documentation.
+- WebSocket service operations and subscriptions with projections and reconnect recovery.
+- Optional REST transport with OpenAPI documentation.
+- Transport-independent generated TypeScript and Rust/WASM clients.
 
 Firehawk is in early design. The initial deployment target is a single server process, with room for future multi-process support.
 

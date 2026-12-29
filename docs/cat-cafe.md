@@ -24,8 +24,21 @@ Build a retro isometric pixel-art browser game for touch, mouse and keyboard. A 
 
 1. Prototype one room, three cats and one visitor in React, TypeScript and Vite. Layer the room, furniture, moving sprites and controls separately. Use positioned DOM buttons, nearest-neighbour scaling and stepped CSS animations. Mark walkable tiles, route around furniture and sort sprites by foot position for correct overlap. Keep game rules separate from rendering. Start with placeholder sprites. Verify a new player can earn the first heart unaided, recover a tired cat and replay a full shift. Then finish the pixel art.
 2. Implement a Rust Firehawk service with one record per shift. Store owner, cats, current request and progress together. Use typed actions and server-side rules. Derive progress from completed visits. Allow only the owner to play. Persist each turn with a revision guard. Keep animation timing local.
-3. In phase 4 connect the browser through REST. Resume after refresh. Test two tabs attempting the same turn and refresh stale state on conflict. Check another player cannot read or change the shift.
-4. In phases 5–6 subscribe to the shift and recover on reconnect. In phase 7 replace handwritten requests with the generated TypeScript client.
+3. In phase 4 adopt generated schemas and typed custom methods. In phase 5 connect the browser through WebSocket request/response. Resume after refresh. Test two tabs attempting the same turn and refresh stale state on conflict. Check another player cannot read or change the shift.
+4. In phases 6–7 subscribe to the shift and recover on reconnect over the same WebSocket connection. In phase 8 replace handwritten requests with the generated TypeScript client. REST is not required for Cat Café.
 5. Run npm run check in examples/cat-cafe/web. Add type checking and the Vite build to that script with the prototype. Verify touch, keyboard, phone and desktop layouts. Keep framework bulk and transaction coverage in adapter tests.
+
+## Rust service
+
+`examples/cat-cafe/server` exposes `Cafe::with_player` with `open_shift`, `get_shift` and `play_turn`. The application supplies an authenticated player identity. MongoDB stores one record per shift. The stored request sequence and completed visits determine the current request and progress.
+
+Valid turns use the client's expected revision and the engine's existing-state guard. Invalid choices return the unchanged record and a typed rejection without a write; stale or missing records conflict. Only the owner can read or play a shift. Replay opens a new record.
+
+```sh
+cargo test -p cat-cafe --locked
+FIREHAWK_MONGODB_URI='mongodb://127.0.0.1:27017/?directConnection=true' cargo test -p cat-cafe --test mongodb --locked -- --ignored
+```
+
+The frontend still runs locally until WebSocket integration in phase 5. No network transport or authentication integration is implemented yet.
 
 Later options include rearrangeable furniture, additional cats and shared shifts with multiple player avatars. Keep these outside the first playable build.

@@ -1,6 +1,6 @@
 # Firehawk plan
 
-Status: phases 0–2 merged; phase 3 complete on phase-3, verified and awaiting review. Source: “Plan Rust Framework” discussion and subsequent project setup. Resolve decisions within the phase they affect, before implementing dependent behaviour.
+Status: phases 0–3 merged; Cat Café is the example application driving phase 4. Source: “Plan Rust Framework” discussion and subsequent project setup. Resolve decisions within the phase they affect, before implementing dependent behaviour.
 
 ## Phases
 
@@ -8,12 +8,14 @@ Status: phases 0–2 merged; phase 3 complete on phase-3, verified and awaiting 
 1. Typed service core: hand-written schemas, IDs, metadata, errors, queries, patches, storage contracts. Complete.
 2. Persistence: MongoDB adapter, CRUD, indexes, bulk operations, revisions, and explicit atomic batches. Complete.
 3. Hooks and access control: typed hooks, request identity, authorisation, guarded existing-state reads. Complete.
-4. Schema generation and REST API: derive service inputs and schema metadata from the proven hand-written contract; service operations, custom methods, OpenAPI, Scalar.
-5. Subscriptions: channels, projections, ordered delivery, snapshot-to-live transition; resolve publication and event guarantees.
-6. Recovery: bounded replay, reconnect cursors, snapshot fallback, changedSince; resolve gaps and backpressure.
-7. Clients: generated TypeScript and Rust/WASM APIs and subscription handling.
-8. Optional persistence: version history, soft deletion, restoration, upserts.
-9. Release: examples, regression coverage, benchmarks, observability, documentation.
+4. Schema generation and custom methods: derive service inputs and metadata from the proven hand-written contract; define typed custom operations and their policy/mutation lifecycle.
+5. WebSocket request/response: expose typed service operations and custom methods through a multiplexed, authenticated connection; connect Cat Café.
+6. Subscriptions: channels, projections, ordered delivery, snapshot-to-live transition; resolve publication and event guarantees.
+7. Recovery: bounded replay, reconnect cursors, snapshot fallback, changedSince; resolve gaps, backpressure and interrupted requests.
+8. Clients: generated transport-independent TypeScript and Rust/WASM APIs with WebSocket request and subscription handling.
+9. REST and OpenAPI: add an HTTP transport for integrations and tooling, including Scalar, using the same service contracts.
+10. Optional persistence: version history, soft deletion, restoration, upserts.
+11. Release: examples, regression coverage, benchmarks, observability, documentation.
 
 Build working vertical slices; test important guarantees as they arrive.
 
@@ -29,7 +31,8 @@ Build working vertical slices; test important guarantees as they arrive.
 - Maintain framework-controlled creation/update timestamps and per-object revisions. Offer changedSince as an incremental query, not lossless recovery: timestamps cannot reliably recover hard deletes or all concurrent commits.
 - Bulk operations are first-class across clients, services, and adapters. Avoid implementing the storage interface solely as loops over individual operations.
 - Hooks are strongly typed and operation-specific. Fetch existing state only when explicitly needed; preserve the single-write path otherwise. Existing-state validation must be protected against concurrent modification.
-- REST, WebSocket delivery, generated TypeScript and Rust/WASM clients, and OpenAPI documentation are project goals.
+- Custom methods run on the server and can use guarded read-modify-write. Clients invoke the typed method rather than sending transformation code. The specific Rust API remains open.
+- WebSocket is the primary application-client transport for both request/response operations and subscriptions. REST and OpenAPI follow as an additional transport and documentation surface. Generated TypeScript and Rust/WASM client APIs are transport-independent.
 
 ## Decisions to resolve during implementation
 
@@ -39,8 +42,10 @@ Build working vertical slices; test important guarantees as they arrive.
 | Publication | Per-service ordered publication with opaque process-epoch cursors | Coordinate storage commit and publication under concurrency, cancellation, and failures; never advance past an unpublished mutation |
 | Initial snapshot | Register buffering before reading, reconcile by revision, then transition to live delivery | Snapshot boundary, deletes, ID reuse, overflow, and writes committed before publication |
 | Event contract | Exact committed post-mutation values; deletes include ID and immutable channel keys | Adapter return guarantees and per-object ordering; no implicit cross-service ordering |
-| Bulk semantics | Accepted write receipts for bulk/atomic responses; native unordered independent writes and explicit ordered transactions | Bulk hook batching in phase 3; subscription change capture in phase 5 |
-| Access control | Same service pipeline for internal and transport calls | Trusted internal context, channel/field visibility, and permission changes during subscriptions |
+| Bulk semantics | Accepted write receipts for bulk/atomic responses; native unordered independent writes and explicit ordered transactions | Bulk hook batching in phase 3; subscription change capture in phase 6 |
+| Access control | Same service pipeline for internal and transport calls | Authenticated context construction, channel/field visibility, and permission changes during subscriptions |
+| Custom methods | A typed read-modify-write operation that reuses the authorised record | Policy checks, revision/incarnation guards, rejection without mutation, and avoiding redundant reads |
+| WebSocket protocol | Multiplex requests, responses and subscription events on one connection | Wire format, request correlation, authentication, errors, cancellation, limits and ambiguous write outcomes |
 | Schema core | Domain IDs, checked revisions, typed filters, distinct create/update/patch inputs | ID generation, timestamps, omitted/null/set patch states, capability representation |
 
 These are proposals, not accepted defaults. The earlier transaction-log, MongoDB change-stream, before-image, and mutable-query subscription suggestions were superseded or left unapproved.
@@ -51,13 +56,13 @@ These are proposals, not accepted defaults. The earlier transaction-log, MongoDB
 - The service engine owns validation, hooks, access control, and mutation orchestration.
 - Storage adapters own persistence and expose explicit capabilities and committed results.
 - Event distribution owns ordering, routing, bounded buffers, cursors, and gap reporting.
-- Transports and generated clients consume the same service and subscription contracts.
+- Transports consume the same service and subscription contracts. Keep connection management, encoding and request correlation out of the service engine and generated service APIs.
 - Keep one library until a concrete dependency or compilation boundary justifies another crate.
 
 ## Implementation checkpoints
 
 - Agree concurrency behaviour first, then specify publication and snapshot ordering together.
-- Define observable failure behaviour for restart, cancellation, replay exhaustion, and slow clients.
+- Define observable failure behaviour for restart, cancellation, replay exhaustion, slow clients and interrupted requests. Do not implicitly replay writes with unknown outcomes.
 - Identify focused conformance cases: concurrent updates, stale hooks, create/delete during snapshot, delayed publication, replay gaps, and partial bulk failure.
 - Record remaining schema and access-control choices before their implementation phases.
 - Start phase 1 with one hand-written service contract before investing in macros or client generation.
@@ -85,7 +90,7 @@ These are proposals, not accepted defaults. The earlier transaction-log, MongoDB
 - Added generated UUIDv7 string IDs, overridable by the backend schema, and framework-managed creation/update metadata.
 - Added single create/update/patch/remove. Updates/patches use atomic find-and-update with exact post-mutation records; deletes return the last persisted record. Mutable-field mapping cannot target framework metadata or undeclared data fields.
 - WriteTarget preserves unconditional ID calls and supports explicit expected revisions. Failed conditional writes return Conflict without fetching a current revision, including when the ID is missing. No application-level conflict retries.
-- Implementation defaults for review: every accepted update/patch, including no-op input, advances the revision; timestamps never move backwards for a record; MongoDB counters stop at i64::MAX. Deletion does not allocate a new persisted revision; subscription deletion semantics remain phase 5 work.
+- Implementation defaults for review: every accepted update/patch, including no-op input, advances the revision; timestamps never move backwards for a record; MongoDB counters stop at i64::MAX. Deletion does not allocate a new persisted revision; subscription deletion semantics remain phase 6 work.
 - Split single and native-batch mutation capabilities. Native unordered batch creation preserves per-input successes/failures and reports uncertain outcomes on interrupted writes or failed write concern.
 - Added real-database regression coverage for generated IDs, metadata/immutable fields, nullable patches, simultaneous conditional writers, stale replacements/deletes, duplicate constraints, and revision exhaustion.
 - User accepted write receipts instead of full records for bulk and atomic batches. This supersedes the proposed pre-read/revision-guarded bulk design: ordinary bulk writes do not add an expected revision unless the caller supplies one.
@@ -93,7 +98,7 @@ These are proposals, not accepted defaults. The earlier transaction-log, MongoDB
 - Added explicit AtomicStorage and engine.atomic with mixed ordered mutations in one service. MongoDB executes native bulk writes within a snapshot/majority transaction; unsupported deployments are rejected rather than downgraded.
 - Atomic validation rejects inputs before storage. Body failures abort all mutations. Commit acknowledgement failures return CommitUnknown with recovery receipts and never replay the body. Independent unknown outcomes likewise preserve candidate IDs.
 - CI now starts a single-node replica set. Scoped failpoint tests cover no pre-reads, uncertain bulk acknowledgements, and uncertain commits; rollback tests cover duplicate constraints, failed revision conditions, and exhausted counters.
-- Phase 2 is complete. Subscription delivery still needs its own change-capture design in phase 5; bulk receipts do not provide the mutation data required for subscriptions.
+- Phase 2 is complete. Subscription delivery still needs its own change-capture design in phase 6; bulk receipts do not provide the mutation data required for subscriptions.
 
 ## Phase 3 progress
 
@@ -106,9 +111,9 @@ These are proposals, not accepted defaults. The earlier transaction-log, MongoDB
 - Added a generated immutable incarnation token to metadata and opaque write conditions, preventing deletion/recreation at the same ID/revision from passing state checks. Existing development records need an incarnation backfill.
 - State-dependent atomic checks run before the transaction. Such batches reject repeated mutation targets, since initial-state checks cannot validate intermediate states. Input-only atomic batches retain repeated-target support. Cross-record policy reads are outside these guards.
 - Policy failures preserve their source errors and distinguish access denial, invalid input, and failed policy dependencies. Preflight batch rejection is distinct from interrupted writes.
-- Subscription channel permissions and permission-change handling remain phase 5; field projections and transport authentication integration remain phase 4. Post-commit delivery remains part of publication design, not a fallible preflight hook.
+- Subscription channel permissions, permission-change handling and projections remain phase 6; transport authentication integration remains phase 5. Post-commit delivery remains part of publication design, not a fallible preflight hook.
 
-- Verified formatting, strict Clippy, workspace build, 25 core/adapter/doctests and 18 real MongoDB tests (43 total). Changes remain uncommitted.
+- Verified formatting, strict Clippy, workspace build, 25 core/adapter/doctests and 18 real MongoDB tests (43 total).
 
 ## Phase 3 review
 
