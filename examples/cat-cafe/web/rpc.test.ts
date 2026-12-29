@@ -33,7 +33,7 @@ class FakeSocket extends EventTarget {
   }
 }
 
-await test('responses correlate out of order and lost requests are not replayed', async () => {
+await test('events interleave with correlated responses and lost requests are not replayed', async () => {
   const original = globalThis.WebSocket;
   Object.defineProperty(globalThis, 'WebSocket', {
     value: FakeSocket,
@@ -48,11 +48,18 @@ await test('responses correlate out of order and lost requests are not replayed'
     assert.deepEqual(socket.sent, ['{"token":"token"}']);
     socket.respond({ authenticated: true });
     const client = await connecting;
+    const events: unknown[] = [];
+    client.onEvent((event) => {
+      events.push(event);
+    });
     const first = client.call('first', {});
     const second = client.call('second', {});
     socket.respond({ id: '2', status: 'ok', result: 'second' });
+    const update = { event: 'shift_updated', shift: { revision: '2' } };
+    socket.respond(update);
     socket.respond({ id: '1', status: 'ok', result: 'first' });
     assert.deepEqual(await Promise.all([first, second]), ['first', 'second']);
+    assert.deepEqual(events, [update]);
     const lost = client.call('write', {});
     const rejection = assert.rejects(lost, { message: 'outcome_unknown' });
     socket.close();

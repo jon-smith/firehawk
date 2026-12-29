@@ -35,15 +35,22 @@ async function resume(api: Readonly<CafeApi>): Promise<CafeState> {
     saved.number > 0
   ) {
     try {
-      return startCafe(await api.get(saved.id), saved.number);
+      return startCafe(await api.subscribe(saved.id), saved.number);
     } catch (error) {
       if (!(error instanceof RpcError && error.code === 'not_found'))
         throw error;
     }
   }
-  const opened = startCafe(await api.open());
+  return openShift(api, 1);
+}
+
+async function openShift(
+  api: Readonly<CafeApi>,
+  number: number,
+): Promise<CafeState> {
+  const opened = startCafe(await api.open(), number);
   saveShift(opened);
-  return opened;
+  return startCafe(await api.subscribe(opened.shift.id), number);
 }
 
 function useSession() {
@@ -70,6 +77,9 @@ function useSession() {
         if (!cancelled)
           setError('Connection lost. Reconnect to check your shift.');
       });
+      api.onShift((shift) => {
+        if (!cancelled) dispatch({ kind: 'live', shift });
+      });
       const resumed = await resume(api);
       if (!cancelled) setState(resumed);
     };
@@ -82,7 +92,7 @@ function useSession() {
       apiRef.current?.close();
       apiRef.current = null;
     };
-  }, []);
+  }, [dispatch]);
   return { state, setState, error, setError, apiRef, dispatch };
 }
 
@@ -168,11 +178,8 @@ function useActions(session: Session) {
       return;
     }
     run(async (api, current) => {
-      const shift = await api.open();
-      if (apiRef.current !== api) return;
-      const next = startCafe(shift, current.number + 1);
-      saveShift(next);
-      setState(next);
+      const next = await openShift(api, current.number + 1);
+      if (apiRef.current === api) setState(next);
     });
   }
 

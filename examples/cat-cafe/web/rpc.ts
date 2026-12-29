@@ -13,6 +13,7 @@ type Pending = {
 export class RpcClient {
   private readonly pending = new Map<string, Pending>();
   private nextId = 0;
+  private eventListener?: (event: Readonly<Record<string, unknown>>) => void;
 
   private readonly socket: Readonly<WebSocket>;
 
@@ -86,6 +87,10 @@ export class RpcClient {
     });
   }
 
+  onEvent(listener: (event: Readonly<Record<string, unknown>>) => void): void {
+    this.eventListener = listener;
+  }
+
   onDisconnect(listener: () => void): void {
     this.socket.addEventListener('close', listener, { once: true });
   }
@@ -107,6 +112,15 @@ export class RpcClient {
     try {
       if (typeof data !== 'string') throw new TypeError('Invalid response');
       const response: unknown = JSON.parse(data);
+      if (
+        isObject(response) &&
+        typeof response.event === 'string' &&
+        !('id' in response)
+      ) {
+        if (!this.eventListener) throw new Error('Unexpected event');
+        this.eventListener(response);
+        return;
+      }
       if (!isObject(response) || typeof response.id !== 'string')
         throw new Error('Invalid response');
       const pending = this.pending.get(response.id);

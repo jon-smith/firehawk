@@ -8,6 +8,7 @@ type Interaction =
 
 export type CafeState = {
   readonly shift: Shift;
+  readonly deferred: Shift | null;
   readonly selected: Cat;
   readonly mistake: Action | null;
   readonly number: number;
@@ -19,6 +20,7 @@ export type CafeEvent =
   | { readonly kind: 'act'; readonly action: Action }
   | { readonly kind: 'played'; readonly shift: Shift }
   | { readonly kind: 'rejected'; readonly shift: Shift }
+  | { readonly kind: 'live'; readonly shift: Shift }
   | { readonly kind: 'refresh'; readonly shift: Shift }
   | { readonly kind: 'showHelp' }
   | { readonly kind: 'dismissOverlay' }
@@ -27,11 +29,19 @@ export type CafeEvent =
 export function startCafe(shift: Shift, number = 1): CafeState {
   return {
     shift,
+    deferred: null,
     selected: 'Mochi',
     mistake: null,
     number,
     interaction: { kind: 'playing' },
   };
+}
+
+function newerShift(current: Shift, candidate: Shift | null): Shift {
+  return candidate?.id === current.id &&
+    BigInt(candidate.revision) > BigInt(current.revision)
+    ? candidate
+    : current;
 }
 
 function handleTurn(
@@ -52,7 +62,8 @@ function handleTurn(
   if (event.kind === 'rejected') {
     return {
       ...state,
-      shift: event.shift,
+      shift: newerShift(event.shift, state.deferred),
+      deferred: null,
       mistake: action,
       interaction: { kind: 'playing' },
     };
@@ -60,12 +71,24 @@ function handleTurn(
   return state;
 }
 
+function applyLiveShift(state: CafeState, shift: Shift): CafeState {
+  const latest = newerShift(state.shift, state.deferred);
+  if (newerShift(latest, shift) === latest) return state;
+  const { kind } = state.interaction;
+  if (kind === 'waiting' || kind === 'moving') {
+    return { ...state, deferred: shift };
+  }
+  return { ...state, shift, mistake: null };
+}
+
 export function interact(state: CafeState, event: CafeEvent): CafeState {
   const { shift, interaction } = state;
+  if (event.kind === 'live') return applyLiveShift(state, event.shift);
   if (event.kind === 'refresh') {
     return {
       ...state,
-      shift: event.shift,
+      shift: newerShift(newerShift(shift, event.shift), state.deferred),
+      deferred: null,
       mistake: null,
       interaction: { kind: 'playing' },
     };
@@ -76,7 +99,8 @@ export function interact(state: CafeState, event: CafeEvent): CafeState {
     if (event.kind !== 'finishMove') return state;
     return {
       ...state,
-      shift: interaction.next,
+      shift: newerShift(interaction.next, state.deferred),
+      deferred: null,
       mistake: null,
       interaction: { kind: 'playing' },
     };

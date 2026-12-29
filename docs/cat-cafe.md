@@ -53,7 +53,7 @@ npm run dev
 
 Open http://localhost:5173. The WebSocket server binds to 127.0.0.1:3001 and Vite proxies `/ws`. Set `FIREHAWK_MONGODB_URI` to change the database connection, or `CAT_CAFE_ORIGIN` to allow a different browser origin. The default database is `cat_cafe`.
 
-The browser keeps a random anonymous bearer token and shift ID in local storage. Refresh resumes the shift; another tab sharing that identity can conflict and refresh. Connection loss requires explicit reconnect; unconfirmed writes are never replayed. Clearing browser storage loses access to the old shift. The local example is not production authentication; deployment requires TLS and an appropriate identity provider.
+The browser keeps a random anonymous bearer token and shift ID in local storage. Refresh resumes the shift. Tabs subscribed to the same shift receive committed turns over their existing WebSocket connection. Concurrent turns still use revision guards. Replay starts a new shift in the tab that requested it. Live updates cover turns written by the same server process. Connection loss requires explicit reconnect; unconfirmed writes are never replayed. Clearing browser storage loses access to the old shift. The local example is not production authentication; deployment requires TLS and an appropriate identity provider.
 
 ```sh
 FIREHAWK_MONGODB_URI='mongodb://127.0.0.1:27017/?directConnection=true' cargo test -p cat-cafe --test websocket --locked -- --ignored

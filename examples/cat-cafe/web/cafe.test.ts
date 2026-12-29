@@ -46,3 +46,34 @@ await test('help preserves progress', () => {
   assert.equal(interact(help, { kind: 'act', action: 'Introduce' }), help);
   assert.deepEqual(interact(help, { kind: 'dismissOverlay' }), state);
 });
+
+await test('live updates accept only newer revisions of the current shift', () => {
+  const state = startCafe(initial);
+  const updated = interact(state, { kind: 'live', shift: ready });
+  assert.equal(updated.shift, ready);
+  assert.equal(interact(updated, { kind: 'live', shift: initial }), updated);
+  assert.equal(interact(updated, { kind: 'live', shift: ready }), updated);
+  assert.equal(
+    interact(updated, {
+      kind: 'live',
+      shift: { ...ready, id: 'other', revision: '3' },
+    }),
+    updated,
+  );
+});
+
+await test('live updates preserve a local turn animation and apply the latest revision afterward', () => {
+  const waiting = interact(startCafe(initial), { kind: 'act', action: 'Play' });
+  const later = { ...ready, revision: '3' };
+  const buffered = interact(waiting, { kind: 'live', shift: later });
+  assert.equal(buffered.interaction, waiting.interaction);
+  const moving = interact(buffered, { kind: 'played', shift: ready });
+  const latest = { ...later, revision: '4' };
+  const updated = interact(moving, { kind: 'live', shift: latest });
+  assert.equal(updated.interaction, moving.interaction);
+  assert.equal(interact(updated, { kind: 'finishMove' }).shift, latest);
+  assert.equal(
+    interact(buffered, { kind: 'refresh', shift: ready }).shift,
+    later,
+  );
+});

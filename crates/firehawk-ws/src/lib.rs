@@ -10,7 +10,7 @@ use firehawk::Error;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::value::RawValue;
 
-pub use socket::{configure, serve};
+pub use socket::{configure, serve, serve_with_events};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]

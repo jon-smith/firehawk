@@ -118,14 +118,68 @@ async fn exercise(url: &str) -> TestResult<()> {
         assert_eq!(response.get("status"), Some(&json!("ok")));
     }
 
+    exercise_subscription(&mut first, &mut second, &mut foreign, id).await?;
+
     first.close(None).await?;
     let mut resumed = connect(url, OWNER).await?;
     let loaded = call(&mut resumed, "6", "get", json!({"id":id})).await?;
     let result = loaded.get("result").ok_or("missing resumed shift")?;
-    assert_eq!(result.get("revision"), Some(&json!("2")));
+    assert_eq!(result.get("revision"), Some(&json!("4")));
     assert_eq!(
-        result.get("needs").and_then(|needs| needs.get("Mochi")),
+        result.get("needs").and_then(|needs| needs.get("Miso")),
         Some(&Value::Null)
     );
+    Ok(())
+}
+
+async fn exercise_subscription(
+    first: &mut Socket,
+    second: &mut Socket,
+    foreign: &mut Socket,
+    id: &Value,
+) -> TestResult<()> {
+    assert_eq!(
+        call(foreign, "subscribe", "subscribe", json!({"id":id}))
+            .await?
+            .get("error"),
+        Some(&json!("forbidden"))
+    );
+    let snapshot = call(second, "subscribe", "subscribe", json!({"id":id})).await?;
+    assert_eq!(snapshot.pointer("/result/revision"), Some(&json!("2")));
+    let introduce = json!({"id":id, "revision":"2","turn":{"cat":"Mochi","action":"Introduce"}});
+    let played = call(first, "introduce", "play_turn", introduce).await?;
+    assert_eq!(played.pointer("/result/kind"), Some(&json!("played")));
+    assert_eq!(
+        receive(second).await?,
+        json!({"event":"shift_updated","shift":played.pointer("/result/shift").ok_or("missing played shift")?})
+    );
+    // A denied subscription cannot leave a live feed on the connection.
+    assert_eq!(
+        call(foreign, "probe", "get", json!({"id":id}))
+            .await?
+            .get("error"),
+        Some(&json!("forbidden"))
+    );
+
+    let other = call(second, "open", "open_shift", Value::Null).await?;
+    let other_id = other
+        .pointer("/result/id")
+        .ok_or("missing replay shift ID")?;
+    assert_eq!(
+        call(second, "switch", "subscribe", json!({"id":other_id}))
+            .await?
+            .get("result"),
+        other.get("result")
+    );
+    let turn = json!({"id":id, "revision":"3","turn":{"cat":"Miso","action":{"Care":"Feed"}}});
+    let played = call(first, "feed", "play_turn", turn).await?;
+    assert_eq!(played.pointer("/result/kind"), Some(&json!("played")));
+    assert_eq!(
+        call(second, "probe", "get", json!({"id":other_id}))
+            .await?
+            .get("result"),
+        other.get("result")
+    );
+
     Ok(())
 }

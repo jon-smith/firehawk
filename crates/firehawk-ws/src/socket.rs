@@ -1,7 +1,11 @@
-use std::{collections::HashSet, time::Duration};
+use std::{collections::HashSet, pin::pin, time::Duration};
 
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use futures_util::{StreamExt, stream::FuturesUnordered};
+use futures_util::{
+    Stream, StreamExt,
+    stream::{self, FuturesUnordered},
+};
+use serde::Serialize;
 
 use crate::{Request, Response, Router};
 
@@ -17,11 +21,22 @@ pub fn configure(upgrade: WebSocketUpgrade) -> WebSocketUpgrade {
 
 /// Multiplex bounded requests on an already authenticated connection.
 /// Accepted requests finish after disconnect; responses may be lost.
-pub async fn serve<C: Sync>(mut socket: WebSocket, router: &Router<C>, context: &C) {
+pub async fn serve<C: Sync>(socket: WebSocket, router: &Router<C>, context: &C) {
+    serve_with_events(socket, router, context, stream::pending::<()>()).await;
+}
+
+/// Sends application events alongside RPC responses. An ended event stream closes the connection.
+pub async fn serve_with_events<C: Sync, E: Serialize>(
+    mut socket: WebSocket,
+    router: &Router<C>,
+    context: &C,
+    events: impl Stream<Item = E>,
+) {
+    let mut events = pin!(events);
     let mut active = HashSet::new();
     let mut pending = FuturesUnordered::new();
     loop {
-        let response = tokio::select! {
+        let text = tokio::select! {
             incoming = socket.recv(), if active.len() < MAX_IN_FLIGHT => {
                 match incoming {
                     Some(Ok(Message::Text(text))) => {
@@ -33,7 +48,7 @@ pub async fn serve<C: Sync>(mut socket: WebSocket, router: &Router<C>, context: 
                                 pending.push(router.dispatch(context, request));
                                 continue;
                             }
-                            Err(_) => Response::invalid_request(),
+                            Err(_) => serde_json::to_string(&Response::invalid_request()),
                         }
                     }
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
@@ -43,10 +58,14 @@ pub async fn serve<C: Sync>(mut socket: WebSocket, router: &Router<C>, context: 
             response = pending.next(), if !pending.is_empty() => {
                 let Some(response) = response else { break };
                 if let Some(id) = &response.id { active.remove(id); }
-                response
+                serde_json::to_string(&response)
+            }
+            event = events.next() => {
+                let Some(event) = event else { break };
+                serde_json::to_string(&event)
             }
         };
-        let Ok(text) = serde_json::to_string(&response) else {
+        let Ok(text) = text else {
             break;
         };
         if !matches!(

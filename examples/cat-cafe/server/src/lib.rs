@@ -4,6 +4,8 @@ pub mod web;
 
 pub use game::{Action, Care, Cat, Game, Turn, TurnRejection};
 
+use std::sync::Arc;
+
 use firehawk::{
     Error, ModifyOutcome, NonEmptyString, Record, Revision, Schema, ServiceEngine, ServiceRequest,
     UpdateStorage, ValidationError,
@@ -11,6 +13,7 @@ use firehawk::{
 use firehawk_mongo::{MongoError, MongoStorage};
 use mongodb::Database;
 use serde::{Deserialize, Serialize};
+use tokio::sync::broadcast;
 
 use schema::{OwnerPolicy, PlayTurn, PlayTurnInput, Shifts};
 
@@ -77,12 +80,14 @@ pub enum TurnOutcome {
 }
 
 pub struct Cafe {
+    turns: broadcast::Sender<Arc<ShiftRecord>>,
     engine: ServiceEngine<Shifts, MongoStorage<Shifts>, OwnerPolicy>,
 }
 
 impl Cafe {
     pub async fn new(database: &Database) -> Result<Self, MongoError> {
         Ok(Self {
+            turns: broadcast::channel(64).0,
             engine: ServiceEngine::new(MongoStorage::new(database).await?, OwnerPolicy),
         })
     }
@@ -93,6 +98,7 @@ impl Cafe {
         CafeRequest {
             request: self.engine.with_context(player),
             player,
+            turns: &self.turns,
         }
     }
 }
@@ -100,6 +106,7 @@ impl Cafe {
 pub struct CafeRequest<'a> {
     request: ServiceRequest<'a, Shifts, MongoStorage<Shifts>, OwnerPolicy>,
     player: &'a PlayerId,
+    turns: &'a broadcast::Sender<Arc<ShiftRecord>>,
 }
 
 impl CafeRequest<'_> {
@@ -123,7 +130,11 @@ impl CafeRequest<'_> {
         revision: Revision,
         turn: Turn,
     ) -> Result<TurnOutcome, Error<MongoError>> {
-        play_turn(&self.request, id, revision, turn).await
+        let outcome = play_turn(&self.request, id, revision, turn).await?;
+        if let TurnOutcome::Played(record) = &outcome {
+            let _ = self.turns.send(Arc::new(record.clone()));
+        }
+        Ok(outcome)
     }
 }
 

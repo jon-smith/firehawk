@@ -68,6 +68,20 @@ export class CafeApi {
     return decodeShift(await this.rpc.call('cat_cafe_shifts.get', { id }));
   }
 
+  async subscribe(id: string): Promise<Shift> {
+    return decodeShift(
+      await this.rpc.call('cat_cafe_shifts.subscribe', { id }),
+    );
+  }
+
+  onShift(listener: (shift: Shift) => void): void {
+    this.rpc.onEvent((event) => {
+      if (event.event !== 'shift_updated')
+        throw new Error('Unknown shift event');
+      listener(decodeShift(event.shift));
+    });
+  }
+
   async play(shift: Shift, cat: Cat, action: Action): Promise<TurnResult> {
     const value = await this.rpc.call('cat_cafe_shifts.play_turn', {
       id: shift.id,

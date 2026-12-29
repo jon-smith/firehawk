@@ -11,6 +11,7 @@ firehawk = { path = "../../../crates/firehawk", features = ["serde"] }
 firehawk-ws = { path = "../../../crates/firehawk-ws" }
 firehawk-mongo = { path = "../../../crates/firehawk-mongo" }
 mongodb = "3.11"
+futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
 
 serde_json = "1"
@@ -23,5 +24,4 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "net",
 workspace = true
 
 [dev-dependencies]
-futures-util = "0.3"
 tokio-tungstenite = "0.29"
