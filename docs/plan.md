@@ -1,6 +1,6 @@
 # Firehawk plan
 
-Status: phases 0–3 merged; phases 4–5 implemented on cat-cafe; live MongoDB and WebSocket verification pending. Source: “Plan Rust Framework” discussion and subsequent project setup. Resolve decisions within the phase they affect, before implementing dependent behaviour.
+Status: phases 0–3 merged; phases 4–5 implemented on cat-cafe; phase 6 in progress. Cat Café same-shift updates passed live WebSocket and two-tab browser verification. Source: “Plan Rust Framework” discussion and subsequent project setup. Resolve decisions within the phase they affect, before implementing dependent behaviour.
 
 ## Phases
 
@@ -39,9 +39,9 @@ Build working vertical slices; test important guarantees as they arrive.
 | Topic | Proposed starting point | Must settle |
 |---|---|---|
 | Concurrency | Optional expected revisions accepted. Existing-state hooks must guard the state they validate | Conflict result, revision lifecycle, no-op behaviour, retry policy |
-| Publication | Per-service ordered publication with opaque process-epoch cursors | Coordinate storage commit and publication under concurrency, cancellation, and failures; never advance past an unpublished mutation |
-| Initial snapshot | Register buffering before reading, reconcile by revision, then transition to live delivery | Snapshot boundary, deletes, ID reuse, overflow, and writes committed before publication |
-| Event contract | Exact committed post-mutation values; deletes include ID and immutable channel keys | Adapter return guarantees and per-object ordering; no implicit cross-service ordering |
+| Publication | See phase 6 guarantees below | Adapter change capture and publication integration |
+| Initial snapshot | See phase 6 guarantees below | Bound snapshot duration and define paged snapshot behaviour |
+| Event contract | See phase 6 guarantees below | Channel and field visibility, wire representation |
 | Bulk semantics | Accepted write receipts for bulk/atomic responses; native unordered independent writes and explicit ordered transactions | Bulk hook batching in phase 3; subscription change capture in phase 6 |
 | Access control | Same service pipeline for internal and transport calls | Authenticated context construction, channel/field visibility, and permission changes during subscriptions |
 | Custom methods | A typed read-modify-write operation that reuses the authorised record | Policy checks, revision/incarnation guards, rejection without mutation, and avoiding redundant reads |
@@ -143,7 +143,18 @@ These are proposals, not accepted defaults. The earlier transaction-log, MongoDB
 - Added a runnable local server, Vite WebSocket proxy, browser response-correlation and state tests, and an ignored live WebSocket/MongoDB test wired into CI. Subscriptions and automatic recovery remain phases 6–7; generated wire schemas/client APIs and broader CRUD/bulk route registration remain later work. These protocol choices are starting defaults for review, not a compatibility promise.
 - Reviewed request correlation, bounded concurrency, identity scoping, revision precision and stale/disconnected client state. Formatting, strict Clippy, workspace build, 44 Rust tests/doctests, no-default-features core tests and six browser-side tests plus type checking/build passed. The 22 live MongoDB/WebSocket tests require a network-capable environment and remain unverified locally.
 
+## Phase 6 guarantees
+
+- Publish only committed mutations. Creates and updates carry the exact committed post-image. Deletes identify the ID and incarnation and supply immutable channel keys for routing. Rejections, conflicts and rolled-back writes emit no changes. Independent bulk writes publish confirmed successes; an atomic batch publishes together after commit.
+- Each service has one publication order per stream epoch. All subscribers see matching changes in the same relative order. Revisions increase within an incarnation, and deletion precedes recreation of the same ID. Unrelated records need only a consistent publication order. There is no cross-service ordering guarantee.
+- A state snapshot carries a publication cursor. It reflects all changes through that boundary, and the live feed covers matching changes after it. Writes racing the snapshot appear in the snapshot or the feed, including deletes and ID reuse.
+- Cursors are opaque stream epoch and position identifiers. A subscriber that loses continuity receives an explicit gap and no later events on that feed. Overflow, an unresolved write outcome and a previous process epoch can invalidate continuity. Filtering can skip positions, so clients cannot infer gaps from cursor positions or record revisions. If the connection is gone, report the gap when the cursor is next presented. Phase 7 adds cursor-based reconnect, bounded replay and fresh-snapshot recovery.
+- Start with one coordinator per service in one process. Coordinate the storage write and publication with the snapshot boundary. Once a write starts, finish publication independently of the client's connection. If the service cannot establish what committed, stop publication before later changes and withhold new subscription snapshots until a trustworthy boundary can be established. Serialising this path is a throughput trade-off. Durable and multi-process publication can be added behind the same contract.
+
 ## Phase 6 progress
 
-- Cat Café subscribes to one owned shift per WebSocket connection. Subscribing replaces the previous shift and returns a snapshot. A receiver starts before the snapshot read, and the feed skips revisions already covered by the snapshot or a newer update.
-- Successful turns publish full shift views through a bounded in-process feed. A lagged connection closes so the client can reload. Cross-process publication, every-mutation delivery, generic channels and projections remain open. Automatic reconnect remains phase 7.
+- The optional Firehawk subscription module coordinates single-process writes, publication and authorised snapshots. It exposes a bounded live feed with opaque cursors and terminal gaps. The publishing storage wrapper captures committed records for single creates, updates, patches and deletes, including custom methods that use the update path.
+- Cat Café uses this coordinator for its owner-authorised shift subscription. A subscription gap closes the example client connection so the player can reload. An uncertain write seals the coordinator, including further coordinated writes, until the service can establish a trustworthy boundary.
+- MongoDB's optional `subscriptions` feature captures native bulk and atomic changes. Independent successes publish in input order within each native batch. Repeated IDs run in consecutive native batches so intermediate revisions are captured. Atomic batches capture within one transaction and publish one ordered change set after confirmed commit. A rollback publishes nothing.
+- A capture failure preserves confirmed receipts. If an outcome or its change cannot be confirmed, the feed delivers any already confirmed prefix followed by a terminal gap. The coordinator withholds new snapshots and writes until a trustworthy boundary can be established.
+- Generated channels and projections and a reusable subscription wire protocol remain open.

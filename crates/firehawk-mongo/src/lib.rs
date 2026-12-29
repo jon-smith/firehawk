@@ -2,6 +2,8 @@
 
 mod atomic;
 mod bulk;
+#[cfg(feature = "subscriptions")]
+mod capture;
 mod codec;
 mod error;
 mod generated;

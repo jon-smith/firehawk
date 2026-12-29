@@ -76,6 +76,10 @@ export class CafeApi {
 
   onShift(listener: (shift: Shift) => void): void {
     this.rpc.onEvent((event) => {
+      if (event.event === 'subscription_gap') {
+        this.rpc.close();
+        return;
+      }
       if (event.event !== 'shift_updated')
         throw new Error('Unknown shift event');
       listener(decodeShift(event.shift));

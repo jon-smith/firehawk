@@ -38,8 +38,10 @@ impl<E> From<Error<E>> for RpcError {
             Error::AlreadyExists => Self::AlreadyExists,
             Error::RevisionExhausted => Self::RevisionExhausted,
             Error::Unsupported(_) => Self::Unsupported,
-            Error::Policy(_) => Self::Internal,
-            Error::Storage(_) | Error::InvalidResponse(_) => Self::OutcomeUnknown,
+            Error::Policy(_) | Error::PublicationUnavailable => Self::Internal,
+            Error::Storage(_) | Error::InvalidResponse(_) | Error::PublicationFailed => {
+                Self::OutcomeUnknown
+            }
         }
     }
 }

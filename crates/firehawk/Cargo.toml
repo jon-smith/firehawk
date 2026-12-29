@@ -8,14 +8,18 @@ publish = false
 
 [features]
 serde = ["dep:serde", "uuid/serde"]
+subscriptions = ["dep:tokio"]
 
 [dependencies]
 firehawk-derive = { path = "../firehawk-derive" }
 uuid = { version = "1", features = ["v7"] }
 serde = { version = "1", features = ["derive"], optional = true }
 
+tokio = { version = "1", features = ["rt", "sync"], optional = true }
+
 [dev-dependencies]
 serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt"] }
 
 [lints]
 workspace = true

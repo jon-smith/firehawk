@@ -4,16 +4,16 @@ pub mod web;
 
 pub use game::{Action, Care, Cat, Game, Turn, TurnRejection};
 
-use std::sync::Arc;
+use std::{num::NonZeroU16, sync::Arc};
 
 use firehawk::{
     Error, ModifyOutcome, NonEmptyString, Record, Revision, Schema, ServiceEngine, ServiceRequest,
     UpdateStorage, ValidationError,
+    subscription::{PublicationCoordinator, PublishingStorage},
 };
 use firehawk_mongo::{MongoError, MongoStorage};
 use mongodb::Database;
 use serde::{Deserialize, Serialize};
-use tokio::sync::broadcast;
 
 use schema::{OwnerPolicy, PlayTurn, PlayTurnInput, Shifts};
 
@@ -79,16 +79,22 @@ pub enum TurnOutcome {
     },
 }
 
+type CafeStorage = PublishingStorage<Shifts, MongoStorage<Shifts>>;
+
 pub struct Cafe {
-    turns: broadcast::Sender<Arc<ShiftRecord>>,
-    engine: ServiceEngine<Shifts, MongoStorage<Shifts>, OwnerPolicy>,
+    publication: Arc<PublicationCoordinator<Shifts>>,
+    engine: ServiceEngine<Shifts, CafeStorage, OwnerPolicy>,
 }
 
 impl Cafe {
     pub async fn new(database: &Database) -> Result<Self, MongoError> {
+        let capacity = NonZeroU16::new(64).unwrap_or(NonZeroU16::MIN);
+        let publication = Arc::new(PublicationCoordinator::new(capacity));
+        let storage =
+            PublishingStorage::new(MongoStorage::new(database).await?, Arc::clone(&publication));
         Ok(Self {
-            turns: broadcast::channel(64).0,
-            engine: ServiceEngine::new(MongoStorage::new(database).await?, OwnerPolicy),
+            publication,
+            engine: ServiceEngine::new(storage, OwnerPolicy),
         })
     }
 
@@ -98,15 +104,13 @@ impl Cafe {
         CafeRequest {
             request: self.engine.with_context(player),
             player,
-            turns: &self.turns,
         }
     }
 }
 
 pub struct CafeRequest<'a> {
-    request: ServiceRequest<'a, Shifts, MongoStorage<Shifts>, OwnerPolicy>,
+    request: ServiceRequest<'a, Shifts, CafeStorage, OwnerPolicy>,
     player: &'a PlayerId,
-    turns: &'a broadcast::Sender<Arc<ShiftRecord>>,
 }
 
 impl CafeRequest<'_> {
@@ -130,11 +134,7 @@ impl CafeRequest<'_> {
         revision: Revision,
         turn: Turn,
     ) -> Result<TurnOutcome, Error<MongoError>> {
-        let outcome = play_turn(&self.request, id, revision, turn).await?;
-        if let TurnOutcome::Played(record) = &outcome {
-            let _ = self.turns.send(Arc::new(record.clone()));
-        }
-        Ok(outcome)
+        play_turn(&self.request, id, revision, turn).await
     }
 }
 

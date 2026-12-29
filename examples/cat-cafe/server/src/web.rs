@@ -10,15 +10,21 @@ use axum::{
     response::{IntoResponse, Response},
     routing::get,
 };
-use firehawk::Revision;
+use firehawk::{
+    Revision,
+    subscription::{Change, Feed},
+};
 use firehawk_ws::{Procedure, Router, RpcError};
 use futures_util::stream;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
-use crate::{Cafe, Care, Cat, PlayerId, ShiftId, ShiftRecord, Turn, TurnOutcome, TurnRejection};
+use crate::{
+    Cafe, Care, Cat, PlayerId, ShiftId, ShiftRecord, Turn, TurnOutcome, TurnRejection,
+    schema::Shifts,
+};
 
 struct Connection {
     cafe: Arc<Cafe>,
@@ -170,14 +176,35 @@ impl Procedure<Connection> for GetShift {
 
 struct Subscription {
     id: ShiftId,
-    updates: broadcast::Receiver<Arc<ShiftRecord>>,
-    revision: Revision,
+    feed: Feed<Shifts>,
 }
 
 #[derive(Serialize)]
-struct ShiftEvent {
-    event: &'static str,
-    shift: ShiftView,
+#[serde(tag = "event", rename_all = "snake_case")]
+enum ShiftEvent {
+    ShiftUpdated { shift: ShiftView },
+    SubscriptionGap,
+}
+
+impl Subscription {
+    async fn next(&mut self, player: &PlayerId) -> Option<ShiftEvent> {
+        while let Some(update) = self.feed.next().await {
+            let Ok(publication) = update else {
+                return Some(ShiftEvent::SubscriptionGap);
+            };
+            for change in publication.changes.iter() {
+                if let Change::Updated(record) = change
+                    && record.id == self.id
+                    && record.data.owner() == player
+                {
+                    return Some(ShiftEvent::ShiftUpdated {
+                        shift: record.into(),
+                    });
+                }
+            }
+        }
+        None
+    }
 }
 
 fn shift_events(
@@ -192,15 +219,9 @@ fn shift_events(
                     tokio::select! {
                         biased;
                         next = changes.recv() => current = Some(next?),
-                        update = subscription.updates.recv() => {
-                            let record = update.ok()?;
-                            if record.id == subscription.id && record.data.owner() == &player
-                                && record.metadata.revision > subscription.revision
-                            {
-                                subscription.revision = record.metadata.revision;
-                                let event = ShiftEvent { event: "shift_updated", shift: record.as_ref().into() };
-                                return Some((event, (changes, player, current)));
-                            }
+                        event = subscription.next(&player) => {
+                            let event = event?;
+                            return Some((event, (changes, player, current)));
                         }
                     }
                 } else {
@@ -219,22 +240,20 @@ impl Procedure<Connection> for SubscribeShift {
     type Output = ShiftView;
 
     async fn call(context: &Connection, input: GetInput) -> Result<ShiftView, RpcError> {
-        // Capture commits that race with the authorized snapshot read.
-        let updates = context.cafe.turns.subscribe();
+        let player = context.cafe.with_player(&context.player);
         let snapshot = context
             .cafe
-            .with_player(&context.player)
-            .get_shift(&input.id)
+            .publication
+            .snapshot(player.get_shift(&input.id))
             .await?;
         context
             .subscriptions
             .try_send(Subscription {
                 id: input.id,
-                updates,
-                revision: snapshot.metadata.revision,
+                feed: snapshot.feed,
             })
             .map_err(|_| RpcError::Internal)?;
-        Ok(snapshot.into())
+        Ok(snapshot.value.into())
     }
 }
 
@@ -312,66 +331,6 @@ pub fn app(cafe: Cafe, origin: String) -> Result<HttpRouter, firehawk_ws::Duplic
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn live_feed_filters_other_shifts_owners_and_older_revisions() {
-        use std::{pin::pin, time::SystemTime};
-
-        use firehawk::{Incarnation, Metadata};
-        use futures_util::StreamExt;
-
-        let owner = PlayerId::new("owner").expect("owner");
-        let other = PlayerId::new("other").expect("other owner");
-        let id = ShiftId::new("shift").expect("shift");
-        let other_id = ShiftId::new("other").expect("other shift");
-        let (turns, updates) = broadcast::channel(8);
-        let (subscribe, changes) = mpsc::channel(1);
-        let mut events = pin!(shift_events(changes, owner.clone()));
-        subscribe
-            .try_send(Subscription {
-                id: id.clone(),
-                updates,
-                revision: Revision::INITIAL,
-            })
-            .expect("subscribe");
-        let incarnation = Incarnation::generate();
-        for (id, owner, revision) in [
-            (&id, &owner, 1),
-            (&other_id, &owner, 2),
-            (&id, &other, 2),
-            (&id, &owner, 3),
-            (&id, &owner, 2),
-            (&id, &owner, 4),
-        ] {
-            turns
-                .send(Arc::new(ShiftRecord {
-                    id: id.clone(),
-                    data: crate::Shift {
-                        owner: owner.clone(),
-                        game: crate::Game::open(),
-                    },
-                    metadata: Metadata {
-                        incarnation,
-                        created_at: SystemTime::UNIX_EPOCH,
-                        updated_at: SystemTime::UNIX_EPOCH,
-                        revision: Revision::new(
-                            NonZeroU64::new(revision).expect("nonzero revision"),
-                        ),
-                    },
-                }))
-                .expect("publish");
-        }
-        drop(turns);
-        assert_eq!(
-            events.next().await.expect("first update").shift.revision,
-            "3"
-        );
-        assert_eq!(
-            events.next().await.expect("second update").shift.revision,
-            "4"
-        );
-        assert!(events.next().await.is_none());
-    }
 
     #[test]
     fn revision_is_lossless_and_token_is_not_the_stored_owner() {

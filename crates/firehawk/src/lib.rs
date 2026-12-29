@@ -9,6 +9,8 @@ mod model;
 mod policy;
 mod schema;
 mod service;
+#[cfg(feature = "subscriptions")]
+pub mod subscription;
 
 extern crate self as firehawk;
 

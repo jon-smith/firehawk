@@ -98,7 +98,7 @@ where
 {
     pub(crate) async fn resolve_writes(
         &self,
-        specs: Vec<WriteSpec<S::Id>>,
+        specs: &[WriteSpec<S::Id>],
         report: &BulkReport,
         session: Option<&mut ClientSession>,
     ) -> Vec<BatchOutcome<ServiceReceipt<S>, MongoError>> {
@@ -125,15 +125,19 @@ where
             self.lookup_revisions(lookup_ids, session).await
         };
         specs
-            .into_iter()
+            .iter()
             .enumerate()
             .map(|(index, spec)| {
-                let result = known_outcome(&spec, index, report, &revisions);
+                let result = known_outcome(spec, index, report, &revisions);
                 match result {
-                    Some(Ok(())) => BatchOutcome::Succeeded(WriteReceipt { id: spec.target.id }),
+                    Some(Ok(())) => BatchOutcome::Succeeded(WriteReceipt {
+                        id: spec.target.id.clone(),
+                    }),
                     Some(Err(error)) => BatchOutcome::Failed(error),
                     None => BatchOutcome::Unknown {
-                        candidate: Some(WriteReceipt { id: spec.target.id }),
+                        candidate: Some(WriteReceipt {
+                            id: spec.target.id.clone(),
+                        }),
                     },
                 }
             })

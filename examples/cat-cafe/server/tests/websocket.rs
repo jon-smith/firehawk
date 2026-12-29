@@ -146,6 +146,10 @@ async fn exercise_subscription(
     );
     let snapshot = call(second, "subscribe", "subscribe", json!({"id":id})).await?;
     assert_eq!(snapshot.pointer("/result/revision"), Some(&json!("2")));
+    let rejected = json!({"id":id, "revision":"2","turn":{"cat":"Mochi","action":{"Care":"Feed"}}});
+    let rejected = call(first, "reject", "play_turn", rejected).await?;
+    assert_eq!(rejected.pointer("/result/kind"), Some(&json!("rejected")));
+
     let introduce = json!({"id":id, "revision":"2","turn":{"cat":"Mochi","action":"Introduce"}});
     let played = call(first, "introduce", "play_turn", introduce).await?;
     assert_eq!(played.pointer("/result/kind"), Some(&json!("played")));

@@ -960,3 +960,6 @@ async fn derived_schema_maps_crud_and_compound_channel_queries() -> Result<()> {
     database.drop().await?;
     Ok(())
 }
+
+#[cfg(feature = "subscriptions")]
+mod subscription;
