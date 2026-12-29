@@ -32,3 +32,12 @@ Player positions use unconditional Firehawk upserts with an internal revision an
 cargo test -p cat-cafe --locked
 FIREHAWK_MONGODB_URI='mongodb://127.0.0.1:27017/?directConnection=true' cargo test -p cat-cafe --test websocket --locked -- --ignored
 ```
+
+## Room layouts
+
+Each café stores a layout ID. The current artwork and [layout file](../examples/cat-cafe/web/rooms/classic/layout.json) live together. Café records created before layout IDs use the classic room. Rebuild and restart the Rust server after editing a layout so movement uses the same data as the browser.
+
+- Set `image` and `size` to match the artwork. Each floor’s `origin`, `column`, and `row` place sprite feet using percentages of that image. `depth` controls the drawing order between floors.
+- Set each floor’s grid dimensions and blocked tiles. The server accepts movement only to walkable tiles.
+- Set the entrance and one cat spot per resident. A tile address includes its floor, column (`x`), and row (`y`).
+- Use links to connect tiles across floors. Each link has a source tile, an arrow direction, and a destination tile. Add a separate return link for stairs that work both ways.

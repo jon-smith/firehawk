@@ -1,4 +1,5 @@
 mod game;
+mod layout;
 mod rooms;
 mod schema;
 pub mod web;

@@ -1,4 +1,11 @@
+import { type Layout, floorPosition, layouts } from './layouts.ts';
 import { type Direction, type Resident, type Visit } from './roomData.ts';
+
+const images = import.meta.glob<string>('./rooms/*/*.png', {
+  eager: true,
+  import: 'default',
+  query: '?url',
+});
 
 const catSprites = { Tabby: 0, Calico: 1, Tuxedo: 3 };
 const directions = [
@@ -10,16 +17,6 @@ const directions = [
 
 type Moves = (direction: Direction) => Promise<void>;
 type Renames = (cat: string, name: string) => Promise<void>;
-
-// These transforms align the logical tile axes with the café floorboards.
-function floorPosition(x: number, y: number, offset = 0) {
-  const depth = 65 - x * 1.55 + y * 5.2;
-  return {
-    left: 30 + x * 5.4 + y * 2.6 + offset + '%',
-    top: depth + '%',
-    zIndex: Math.round(depth * 10),
-  };
-}
 
 function Sprite({
   column,
@@ -39,27 +36,46 @@ function Sprite({
   );
 }
 
-function FloorCats({ cats }: { readonly cats: readonly Resident[] }) {
-  return cats.map((cat, index) => (
-    <div
-      key={cat.id}
-      className="floor-cat"
-      style={floorPosition(1 + index * 2, 1 + index)}
-    >
-      <span>{cat.name || cat.kind}</span>
-      <Sprite column={catSprites[cat.kind]} row={0} />
-    </div>
-  ));
+function FloorCats({
+  cats,
+  layout,
+}: {
+  readonly cats: readonly Resident[];
+  readonly layout: Layout;
+}) {
+  return cats.map((cat, index) => {
+    const tile = layout.catSpots[index];
+    if (tile === undefined) return null;
+    return (
+      <div
+        key={cat.id}
+        className="floor-cat"
+        style={floorPosition(layout, tile)}
+      >
+        <span>{cat.name || cat.kind}</span>
+        <Sprite column={catSprites[cat.kind]} row={0} />
+      </div>
+    );
+  });
 }
 
-function FloorPlayers({ visit }: { readonly visit: Visit }) {
+function FloorPlayers({
+  visit,
+  layout,
+}: {
+  readonly visit: Visit;
+  readonly layout: Layout;
+}) {
   const players = visit.players.toSorted((first, second) =>
     first.id.localeCompare(second.id),
   );
   return players.map((avatar) => {
-    const { x, y } = avatar.tile;
+    const { floor, x, y } = avatar.tile;
     const neighbors = players.filter(
-      (player) => player.tile.x === x && player.tile.y === y,
+      (player) =>
+        player.tile.floor === floor &&
+        player.tile.x === x &&
+        player.tile.y === y,
     );
     const offset = (neighbors.indexOf(avatar) - (neighbors.length - 1) / 2) * 6;
     const column = avatar.owner ? 0 : 1 + ((avatar.id.codePointAt(0) ?? 0) % 3);
@@ -69,7 +85,7 @@ function FloorPlayers({ visit }: { readonly visit: Visit }) {
       <div
         key={avatar.id}
         className={self ? 'avatar you' : 'avatar'}
-        style={floorPosition(x, y, offset)}
+        style={floorPosition(layout, avatar.tile, offset)}
       >
         <span>{self ? 'You · ' + role : role}</span>
         <Sprite column={column} row={1} />
@@ -79,10 +95,21 @@ function FloorPlayers({ visit }: { readonly visit: Visit }) {
 }
 
 function Floor({ visit }: { readonly visit: Visit }) {
+  const layout = layouts[visit.room.layout];
+  const image = images['./rooms/' + visit.room.layout + '/' + layout.image];
   return (
-    <div className="room">
-      <FloorCats cats={visit.room.cats} />
-      <FloorPlayers visit={visit} />
+    <div
+      className="room"
+      style={{
+        aspectRatio: layout.size.width + ' / ' + layout.size.height,
+        backgroundImage:
+          image === undefined
+            ? undefined
+            : 'url(' + JSON.stringify(image) + ')',
+      }}
+    >
+      <FloorCats cats={visit.room.cats} layout={layout} />
+      <FloorPlayers visit={visit} layout={layout} />
     </div>
   );
 }

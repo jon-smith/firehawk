@@ -29,7 +29,11 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, mpsc, watch};
 use uuid::Uuid;
 
-use crate::{PlayerId, web::Connection};
+use crate::{
+    PlayerId,
+    layout::{Direction, Layout, LayoutId, Tile},
+    web::Connection,
+};
 
 const RECONNECT_GRACE: Duration = Duration::from_secs(10);
 const CAFE_PAGE: usize = 32;
@@ -55,6 +59,8 @@ struct Room {
     name: String,
     #[firehawk(immutable, channel, project)]
     owner: PlayerId,
+    #[firehawk(immutable, project)]
+    layout: Option<LayoutId>,
     #[firehawk(project)]
     cats: Vec<Resident>,
 }
@@ -179,26 +185,6 @@ impl SubscriptionPolicy<Rooms> for RoomPolicy {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
-struct Tile {
-    x: u8,
-    y: u8,
-}
-
-impl Tile {
-    const ENTRANCE: Self = Self { x: 8, y: 0 };
-
-    fn step(self, direction: Direction) -> Self {
-        let (x, y) = match direction {
-            Direction::Up => (self.x, self.y.saturating_sub(1)),
-            Direction::Down => (self.x, self.y.saturating_add(1).min(4)),
-            Direction::Left => (self.x.saturating_sub(1), self.y),
-            Direction::Right => (self.x.saturating_add(1).min(8), self.y),
-        };
-        Self { x, y }
-    }
-}
-
 #[derive(Clone, Serialize, Deserialize)]
 struct Position {
     cafe: String,
@@ -271,6 +257,7 @@ struct Avatar {
 
 struct Visit {
     cafe: String,
+    layout: LayoutId,
     connection: Uuid,
     request: Uuid,
     avatar: Avatar,
@@ -307,10 +294,12 @@ pub struct World {
     publication: Arc<PublicationCoordinator<Rooms>>,
     positions: ServiceEngine<Positions, MongoStorage<Positions>, PositionPolicy>,
     presence: Mutex<Presence>,
+    classic_layout: Layout,
 }
 
 impl World {
     pub async fn new(database: &Database) -> Result<Self, MongoError> {
+        let classic_layout = Layout::classic().map_err(MongoError::InvalidConfiguration)?;
         let publication = Arc::new(PublicationCoordinator::new(
             NonZeroU16::new(64).unwrap_or(NonZeroU16::MIN),
         ));
@@ -321,7 +310,14 @@ impl World {
             publication,
             positions: ServiceEngine::new(MongoStorage::new(database).await?, PositionPolicy),
             presence: Mutex::default(),
+            classic_layout,
         })
+    }
+
+    const fn layout(&self, id: LayoutId) -> &Layout {
+        match id {
+            LayoutId::Classic => &self.classic_layout,
+        }
     }
 
     async fn save(&self, player: &PlayerId, cafe: String, tile: Tile) -> Result<(), RpcError> {
@@ -367,6 +363,7 @@ struct RoomView {
     id: String,
     name: String,
     cats: Vec<Resident>,
+    layout: LayoutId,
     owned: bool,
 }
 
@@ -375,6 +372,7 @@ fn view(id: String, room: Room, player: &PlayerId) -> RoomView {
         id,
         name: room.name,
         cats: room.cats,
+        layout: room.layout.unwrap_or_default(),
         owned: &room.owner == player,
     }
 }
@@ -387,11 +385,21 @@ fn projected(
         name: Some(name),
         owner: Some(owner),
         cats: Some(cats),
+        layout: Some(layout),
     } = record.data
     else {
         return Err(RpcError::Internal);
     };
-    Ok(view(record.id, Room { name, owner, cats }, player))
+    Ok(view(
+        record.id,
+        Room {
+            name,
+            owner,
+            layout,
+            cats,
+        },
+        player,
+    ))
 }
 
 #[derive(Deserialize)]
@@ -587,17 +595,22 @@ impl Procedure<Connection> for Create {
     type Output = RoomView;
 
     async fn call(context: &Connection, input: CreateInput) -> Result<RoomView, RpcError> {
-        let random = Uuid::new_v4();
-        let cats = random.as_bytes()[..3]
+        let world = &context.cafe.world;
+        let cats = world
+            .layout(LayoutId::default())
+            .cat_spots
             .iter()
-            .map(|byte| Resident {
-                id: Uuid::new_v4(),
-                kind: match byte % 3 {
-                    0 => CatType::Tabby,
-                    1 => CatType::Calico,
-                    _ => CatType::Tuxedo,
-                },
-                name: String::new(),
+            .map(|_| {
+                let id = Uuid::new_v4();
+                Resident {
+                    id,
+                    kind: match id.as_bytes().first().copied().unwrap_or_default() % 3 {
+                        0 => CatType::Tabby,
+                        1 => CatType::Calico,
+                        _ => CatType::Tuxedo,
+                    },
+                    name: String::new(),
+                }
             })
             .collect();
         let record = context
@@ -608,6 +621,7 @@ impl Procedure<Connection> for Create {
             .create(RoomCreate {
                 name: name(&input.name)?,
                 owner: context.player.clone(),
+                layout: Some(LayoutId::default()),
                 cats,
             })
             .await?;
@@ -661,6 +675,7 @@ impl Procedure<Connection> for Enter {
                     name: true,
                     owner: true,
                     cats: true,
+                    layout: true,
                 },
                 NonZeroUsize::MIN,
             )
@@ -678,13 +693,14 @@ impl Procedure<Connection> for Enter {
         let avatar = if let Some(visit) = resumed {
             visit.avatar.clone()
         } else {
+            let tile = world.layout(room.layout).entrance.clone();
             world
-                .save(&context.player, input.cafe.clone(), Tile::ENTRANCE)
+                .save(&context.player, input.cafe.clone(), tile.clone())
                 .await?;
             Avatar {
                 id: Uuid::new_v4(),
                 owner: room.owned,
-                tile: Tile::ENTRANCE,
+                tile,
             }
         };
         let (feed, visit) = watch::channel(());
@@ -692,6 +708,7 @@ impl Procedure<Connection> for Enter {
             context.player.clone(),
             Visit {
                 cafe: input.cafe.clone(),
+                layout: room.layout,
                 connection: context.id,
                 request: input.request,
                 avatar: avatar.clone(),
@@ -724,14 +741,6 @@ impl Procedure<Connection> for Enter {
     }
 }
 
-#[derive(Clone, Copy, Deserialize)]
-enum Direction {
-    Up,
-    Down,
-    Left,
-    Right,
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MoveInput {
@@ -761,10 +770,15 @@ impl Procedure<Connection> for Move {
         let world = &context.cafe.world;
         let mut presence = world.presence.lock().await;
         let visit = active_visit(&mut presence, context, input.request)?;
-        let tile = visit.avatar.tile.step(input.direction);
-        if tile != visit.avatar.tile {
+        if let Some(tile) = world
+            .layout(visit.layout)
+            .step(&visit.avatar.tile, input.direction)
+            && tile != visit.avatar.tile
+        {
             let cafe = visit.cafe.clone();
-            world.save(&context.player, cafe.clone(), tile).await?;
+            world
+                .save(&context.player, cafe.clone(), tile.clone())
+                .await?;
             visit.avatar.tile = tile;
             presence.publish(&cafe);
         }
@@ -891,4 +905,20 @@ pub fn register(
     router.register::<Enter>()?;
     router.register::<Move>()?;
     router.register::<Rename>()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn existing_cafes_use_the_classic_layout() -> Result<(), Box<dyn std::error::Error>> {
+        let room: Room = serde_json::from_str(r#"{"name":"Café","owner":"owner","cats":[]}"#)?;
+        let owner = PlayerId::new("owner")?;
+        assert!(matches!(
+            view("cafe".to_owned(), room, &owner).layout,
+            LayoutId::Classic
+        ));
+        Ok(())
+    }
 }

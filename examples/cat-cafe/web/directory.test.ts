@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { mergeDirectory } from './directory.ts';
-import { type Room } from './roomData.ts';
+import { type DirectoryEntry } from './directory.ts';
 
-function room(id: string): Room {
-  return { id, name: id, owned: false, cats: [] };
+function room(id: string): DirectoryEntry {
+  return { id, name: id, owned: false };
 }
 
 void test('refresh adds newly created cafés and keeps previously loaded pages', () => {

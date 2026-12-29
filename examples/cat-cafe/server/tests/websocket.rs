@@ -251,7 +251,7 @@ fn players<'a>(value: &'a Value, pointer: &str) -> TestResult<&'a [Value]> {
 
 fn assert_tile(players: &[Value], avatar: &Value, x: u8, y: u8) {
     assert!(players.iter().any(|player| player.get("id") == Some(avatar)
-        && player.get("tile") == Some(&json!({"x": x, "y": y}))));
+        && player.get("tile") == Some(&json!({"floor":"ground", "x": x, "y": y}))));
 }
 
 async fn enter(socket: &mut Socket, cafe: &Value, request: &str) -> TestResult<Value> {
@@ -320,6 +320,7 @@ async fn exercise_rooms(url: &str) -> TestResult<()> {
     let visitor_request = uuid::Uuid::new_v4().to_string();
     let opened = enter(&mut owner, first_id, &owner_request).await?;
     assert_eq!(opened.pointer("/room/owned"), Some(&json!(true)));
+    assert_eq!(opened.pointer("/room/layout"), Some(&json!("classic")));
     let joined = enter(&mut visitor, first_id, &visitor_request).await?;
     assert_eq!(joined.pointer("/room/owned"), Some(&json!(false)));
     assert_eq!(players(&joined, "/players")?.len(), 2);
@@ -365,7 +366,7 @@ async fn exercise_rooms(url: &str) -> TestResult<()> {
     let switched = enter(&mut visitor, second_id, &new_request).await?;
     assert_eq!(
         switched.pointer("/players/0/tile"),
-        Some(&json!({"x":8,"y":0}))
+        Some(&json!({"floor":"ground","x":8,"y":0}))
     );
     assert_ne!(switched.get("avatar"), Some(avatar));
     let remaining = room_event(&mut owner, &owner_request, "players_updated").await?;

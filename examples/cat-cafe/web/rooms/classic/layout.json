@@ -1,0 +1,22 @@
+{
+  "image": "room.png",
+  "size": { "width": 1585, "height": 992 },
+  "floors": {
+    "ground": {
+      "width": 9,
+      "height": 5,
+      "origin": { "x": 30, "y": 65 },
+      "column": { "x": 5.4, "y": -1.55 },
+      "row": { "x": 2.6, "y": 5.2 },
+      "depth": 0,
+      "blocked": [{ "x": 8, "y": 4 }]
+    }
+  },
+  "entrance": { "floor": "ground", "x": 8, "y": 0 },
+  "catSpots": [
+    { "floor": "ground", "x": 1, "y": 1 },
+    { "floor": "ground", "x": 3, "y": 2 },
+    { "floor": "ground", "x": 5, "y": 3 }
+  ],
+  "links": []
+}

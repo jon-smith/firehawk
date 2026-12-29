@@ -1,3 +1,4 @@
+import { type LayoutId, type Tile, isLayoutId } from './layouts.ts';
 import { isObject } from './rpc.ts';
 
 export type Resident = {
@@ -9,12 +10,13 @@ export type Room = {
   readonly id: string;
   readonly name: string;
   readonly owned: boolean;
+  readonly layout: LayoutId;
   readonly cats: readonly Resident[];
 };
 export type Avatar = {
   readonly id: string;
   readonly owner: boolean;
-  readonly tile: { readonly x: number; readonly y: number };
+  readonly tile: Tile;
 };
 export type Visit = {
   readonly room: Room;
@@ -30,6 +32,7 @@ export function readRoom(value: unknown): Room {
     typeof value.id !== 'string' ||
     typeof value.name !== 'string' ||
     typeof value.owned !== 'boolean' ||
+    !isLayoutId(value.layout) ||
     !Array.isArray(value.cats)
   )
     throw new TypeError('Invalid café');
@@ -43,7 +46,13 @@ export function readRoom(value: unknown): Room {
       throw new TypeError('Invalid cat');
     return { id: cat.id, name: cat.name, kind: cat.kind };
   });
-  return { id: value.id, name: value.name, owned: value.owned, cats };
+  return {
+    id: value.id,
+    name: value.name,
+    owned: value.owned,
+    layout: value.layout,
+    cats,
+  };
 }
 
 export function readPlayers(value: unknown): readonly Avatar[] {
@@ -54,6 +63,7 @@ export function readPlayers(value: unknown): readonly Avatar[] {
       typeof avatar.id !== 'string' ||
       typeof avatar.owner !== 'boolean' ||
       !isObject(avatar.tile) ||
+      typeof avatar.tile.floor !== 'string' ||
       typeof avatar.tile.x !== 'number' ||
       typeof avatar.tile.y !== 'number'
     )
@@ -61,7 +71,7 @@ export function readPlayers(value: unknown): readonly Avatar[] {
     return {
       id: avatar.id,
       owner: avatar.owner,
-      tile: { x: avatar.tile.x, y: avatar.tile.y },
+      tile: { floor: avatar.tile.floor, x: avatar.tile.x, y: avatar.tile.y },
     };
   });
 }

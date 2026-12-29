@@ -84,9 +84,8 @@ input {
 .room {
   position: relative;
   isolation: isolate;
-  aspect-ratio: 1585 / 992;
   container-type: inline-size;
-  background: #d4a46e url('./room.png') center / 100% 100%;
+  background: #d4a46e center / 100% 100%;
   image-rendering: pixelated;
   border: 0.25rem solid #823f30;
   border-radius: 0.75rem;
