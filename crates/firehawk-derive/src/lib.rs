@@ -1,3 +1,5 @@
+mod subscription;
+
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as Tokens;
 use quote::{format_ident, quote};
@@ -18,6 +20,7 @@ struct Options {
     id: Type,
     serde: bool,
     channels: Vec<Vec<Ident>>,
+    subscriptions: bool,
 }
 
 struct Field {
@@ -26,6 +29,7 @@ struct Field {
     immutable: bool,
     channel: bool,
     create_with: Option<Path>,
+    project: bool,
 }
 
 fn options(attrs: &[Attribute], name: &Ident) -> syn::Result<Options> {
@@ -33,6 +37,7 @@ fn options(attrs: &[Attribute], name: &Ident) -> syn::Result<Options> {
     let mut id = None;
     let mut serde = false;
     let mut channels = Vec::new();
+    let mut subscriptions = false;
     for attr in attrs {
         if attr.path().is_ident("serde") {
             return Err(syn::Error::new_spanned(
@@ -50,6 +55,8 @@ fn options(attrs: &[Attribute], name: &Ident) -> syn::Result<Options> {
                 id = Some(meta.value()?.parse::<Type>()?);
             } else if meta.path.is_ident("serde") && !serde {
                 serde = true;
+            } else if meta.path.is_ident("subscriptions") && !subscriptions {
+                subscriptions = true;
             } else if meta.path.is_ident("channel") {
                 let content;
                 let value = meta.value()?;
@@ -79,6 +86,7 @@ fn options(attrs: &[Attribute], name: &Ident) -> syn::Result<Options> {
         id: id.ok_or_else(|| syn::Error::new_spanned(name, "missing firehawk(id = Type)"))?,
         serde,
         channels,
+        subscriptions,
     })
 }
 
@@ -89,6 +97,7 @@ fn field(input: syn::Field) -> syn::Result<Field> {
     let mut immutable = false;
     let mut channel = false;
     let mut create_with = None;
+    let mut project = false;
     for attr in &input.attrs {
         if attr.path().is_ident("serde")
             || attr.path().is_ident("cfg")
@@ -107,6 +116,8 @@ fn field(input: syn::Field) -> syn::Result<Field> {
                 immutable = true;
             } else if meta.path.is_ident("channel") && !channel {
                 channel = true;
+            } else if meta.path.is_ident("project") && !project {
+                project = true;
             } else if meta.path.is_ident("create_with") && create_with.is_none() {
                 create_with = Some(meta.value()?.parse::<Path>()?);
             } else {
@@ -127,17 +138,18 @@ fn field(input: syn::Field) -> syn::Result<Field> {
         immutable,
         channel,
         create_with,
+        project,
     })
 }
 
 fn resolve_channels(
     fields: &mut [Field],
     compound: Vec<Vec<Ident>>,
-) -> syn::Result<Vec<Vec<String>>> {
-    let mut channels: Vec<Vec<String>> = fields
+) -> syn::Result<Vec<Vec<Ident>>> {
+    let mut channels: Vec<Vec<Ident>> = fields
         .iter()
         .filter(|field| field.channel)
-        .map(|field| vec![spelling(&field.name)])
+        .map(|field| vec![field.name.clone()])
         .collect();
     for names in compound {
         let mut channel = Vec::new();
@@ -151,7 +163,6 @@ fn resolve_channels(
                     "subscription channels must be immutable",
                 ));
             }
-            let name = spelling(&name);
             if channel.contains(&name) {
                 return Err(syn::Error::new_spanned(
                     &field.name,
@@ -219,6 +230,22 @@ fn input_fields(fields: &[Field], kind: InputKind, serde: bool) -> Vec<Tokens> {
         .collect()
 }
 
+fn schema_fields(data: Data, name: &Ident) -> syn::Result<Vec<Field>> {
+    let Data::Struct(data) = data else {
+        return Err(syn::Error::new_spanned(
+            name,
+            "Schema requires a named struct",
+        ));
+    };
+    let Fields::Named(fields) = data.fields else {
+        return Err(syn::Error::new_spanned(
+            name,
+            "Schema requires named fields",
+        ));
+    };
+    fields.named.into_iter().map(field).collect()
+}
+
 fn expand(input: DeriveInput) -> syn::Result<Tokens> {
     let name = input.ident;
     let vis = input.vis;
@@ -233,30 +260,28 @@ fn expand(input: DeriveInput) -> syn::Result<Tokens> {
         id,
         serde,
         channels,
+        subscriptions,
     } = options(&input.attrs, &name)?;
-    let Data::Struct(data) = input.data else {
-        return Err(syn::Error::new_spanned(
-            name,
-            "Schema requires a named struct",
-        ));
-    };
-    let Fields::Named(fields) = data.fields else {
-        return Err(syn::Error::new_spanned(
-            name,
-            "Schema requires named fields",
-        ));
-    };
-    let mut fields = fields
-        .named
-        .into_iter()
-        .map(field)
-        .collect::<syn::Result<Vec<_>>>()?;
+    let mut fields = schema_fields(input.data, &name)?;
     let channels = resolve_channels(&mut fields, channels)?;
-    let channels = channels.iter().map(|fields| quote! { &[#(#fields,)*] });
+
     let create = format_ident!("{}Create", name);
     let update = format_ident!("{}Update", name);
     let patch = format_ident!("{}Patch", name);
     let filter = format_ident!("{}Filter", name);
+    if !subscriptions && let Some(field) = fields.iter().find(|field| field.project) {
+        return Err(syn::Error::new_spanned(
+            &field.name,
+            "project requires subscriptions",
+        ));
+    }
+    let subscription = subscriptions
+        .then(|| subscription::expand(&name, &vis, &id, &filter, &fields, &channels, serde))
+        .transpose()?;
+    let channels = channels.iter().map(|fields| {
+        let fields = fields.iter().map(spelling);
+        quote! { &[#(#fields,)*] }
+    });
     let create_fields = input_fields(&fields, InputKind::Create, serde);
     let update_fields = input_fields(&fields, InputKind::Update, serde);
     let patch_fields = input_fields(&fields, InputKind::Patch, serde);
@@ -287,6 +312,7 @@ fn expand(input: DeriveInput) -> syn::Result<Tokens> {
         quote! { #name: ::core::option::Option::None }
     });
     Ok(quote! {
+        #subscription
         #serde_derive #vis struct #create { #(#create_fields,)* }
         #serde_derive #vis struct #update { #(#update_fields,)* }
         #serde_derive #vis struct #patch { #(#patch_fields,)* }
@@ -363,6 +389,30 @@ mod tests {
             (duplicate, "duplicate field in channel"),
             (unknown, "unknown channel field"),
             (mutable, "subscription channels must be immutable"),
+        ] {
+            assert_eq!(
+                expand(input).expect_err("invalid declaration").to_string(),
+                diagnostic
+            );
+        }
+    }
+    #[test]
+    fn projection_requires_opt_in_and_channel_names_must_be_distinct() {
+        let missing_opt_in: DeriveInput = parse_quote! {
+            #[firehawk(name = "cats", id = String)]
+            struct Cat { #[firehawk(project)] name: String }
+        };
+        let colliding: DeriveInput = parse_quote! {
+            #[firehawk(name = "cats", id = String, subscriptions, channel = [owner, room])]
+            struct Cat {
+                #[firehawk(immutable)] owner: String,
+                #[firehawk(immutable)] room: String,
+                #[firehawk(immutable, channel)] owner_and_room: String,
+            }
+        };
+        for (input, diagnostic) in [
+            (missing_opt_in, "project requires subscriptions"),
+            (colliding, "subscription channel names collide"),
         ] {
             assert_eq!(
                 expand(input).expect_err("invalid declaration").to_string(),

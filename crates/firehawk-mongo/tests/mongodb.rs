@@ -885,13 +885,15 @@ async fn malformed_stored_values_cannot_bypass_restricted_types() -> Result<()> 
 mod regression;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, firehawk::Schema)]
-#[firehawk(name = "generated_cats", id = NonEmptyString, serde, channel = [cafe, room])]
+#[firehawk(name = "generated_cats", id = NonEmptyString, serde, subscriptions, channel = [cafe, room])]
 struct GeneratedCat {
     #[firehawk(immutable, channel)]
     cafe: NonEmptyString,
     #[firehawk(immutable)]
     room: NonEmptyString,
+    #[firehawk(project)]
     name: NonEmptyString,
+    #[firehawk(project)]
     note: Option<NonEmptyString>,
 }
 
@@ -963,3 +965,6 @@ async fn derived_schema_maps_crud_and_compound_channel_queries() -> Result<()> {
 
 #[cfg(feature = "subscriptions")]
 mod subscription;
+
+#[cfg(feature = "subscriptions")]
+mod routing;

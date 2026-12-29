@@ -1,5 +1,7 @@
 mod modify;
 mod preflight;
+#[cfg(feature = "subscriptions")]
+pub mod subscriptions;
 
 use preflight::{PreflightError, existing, guard_target, rejected};
 

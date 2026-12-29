@@ -48,7 +48,7 @@ impl ShiftId {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
-#[firehawk(name = "cat_cafe_shifts", id = ShiftId, serde)]
+#[firehawk(name = "cat_cafe_shifts", id = ShiftId, serde, subscriptions)]
 pub struct Shift {
     #[firehawk(immutable, channel)]
     owner: PlayerId,

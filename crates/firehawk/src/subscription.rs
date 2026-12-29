@@ -9,6 +9,11 @@ use crate::{Error, Service, ServiceRecord};
 
 mod storage;
 
+pub use crate::engine::subscriptions::{
+    ProjectedChange, ProjectedPublication, ProjectedRecord, Subscription, SubscriptionEnd,
+    SubscriptionPolicy, SubscriptionSnapshot,
+};
+
 pub use storage::{AtomicChangeStorage, BatchChangeStorage, PublishingStorage};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

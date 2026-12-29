@@ -11,7 +11,7 @@ use axum::{
     routing::get,
 };
 use firehawk::{
-    Revision,
+    Revision, SubscriptionChannel,
     subscription::{Change, Feed},
 };
 use firehawk_ws::{Procedure, Router, RpcError};
@@ -22,8 +22,8 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::{
-    Cafe, Care, Cat, PlayerId, ShiftId, ShiftRecord, Turn, TurnOutcome, TurnRejection,
-    schema::Shifts,
+    Cafe, Care, Cat, PlayerId, ShiftChannel, ShiftId, ShiftRecord, Turn, TurnOutcome,
+    TurnRejection, schema::Shifts,
 };
 
 struct Connection {
@@ -175,7 +175,7 @@ impl Procedure<Connection> for GetShift {
 }
 
 struct Subscription {
-    id: ShiftId,
+    channel: ShiftChannel,
     feed: Feed<Shifts>,
 }
 
@@ -187,15 +187,15 @@ enum ShiftEvent {
 }
 
 impl Subscription {
-    async fn next(&mut self, player: &PlayerId) -> Option<ShiftEvent> {
+    async fn next(&mut self, owner: &ShiftChannel) -> Option<ShiftEvent> {
         while let Some(update) = self.feed.next().await {
             let Ok(publication) = update else {
                 return Some(ShiftEvent::SubscriptionGap);
             };
             for change in publication.changes.iter() {
                 if let Change::Updated(record) = change
-                    && record.id == self.id
-                    && record.data.owner() == player
+                    && self.channel.matches(record)
+                    && owner.matches(record)
                 {
                     return Some(ShiftEvent::ShiftUpdated {
                         shift: record.into(),
@@ -211,17 +211,18 @@ fn shift_events(
     changes: mpsc::Receiver<Subscription>,
     player: PlayerId,
 ) -> impl futures_util::Stream<Item = ShiftEvent> {
+    let owner = ShiftChannel::ByOwner { owner: player };
     stream::unfold(
-        (changes, player, None::<Subscription>),
-        |(mut changes, player, mut current)| async move {
+        (changes, owner, None::<Subscription>),
+        |(mut changes, owner, mut current)| async move {
             loop {
                 if let Some(subscription) = &mut current {
                     tokio::select! {
                         biased;
                         next = changes.recv() => current = Some(next?),
-                        event = subscription.next(&player) => {
+                        event = subscription.next(&owner) => {
                             let event = event?;
-                            return Some((event, (changes, player, current)));
+                            return Some((event, (changes, owner, current)));
                         }
                     }
                 } else {
@@ -249,7 +250,7 @@ impl Procedure<Connection> for SubscribeShift {
         context
             .subscriptions
             .try_send(Subscription {
-                id: input.id,
+                channel: ShiftChannel::Id { id: input.id },
                 feed: snapshot.feed,
             })
             .map_err(|_| RpcError::Internal)?;
@@ -331,6 +332,13 @@ pub fn app(cafe: Cafe, origin: String) -> Result<HttpRouter, firehawk_ws::Duplic
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_stored_shift_fields_are_available_to_generated_projections() {
+        assert!(serde_json::from_str::<crate::ShiftProjection>("{}").is_ok());
+        assert!(serde_json::from_str::<crate::ShiftProjection>(r#"{"game":true}"#).is_err());
+        assert!(serde_json::from_str::<crate::ShiftProjection>("null").is_err());
+    }
 
     #[test]
     fn revision_is_lossless_and_token_is_not_the_stored_owner() {

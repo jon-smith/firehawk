@@ -41,9 +41,9 @@ Build working vertical slices; test important guarantees as they arrive.
 | Concurrency | Optional expected revisions accepted. Existing-state hooks must guard the state they validate | Conflict result, revision lifecycle, no-op behaviour, retry policy |
 | Publication | See phase 6 guarantees below | Adapter change capture and publication integration |
 | Initial snapshot | See phase 6 guarantees below | Bound snapshot duration and define paged snapshot behaviour |
-| Event contract | See phase 6 guarantees below | Channel and field visibility, wire representation |
+| Event contract | See phase 6 guarantees below | Reusable wire representation |
 | Bulk semantics | Accepted write receipts for bulk/atomic responses; native unordered independent writes and explicit ordered transactions | Bulk hook batching in phase 3; subscription change capture in phase 6 |
-| Access control | Same service pipeline for internal and transport calls | Authenticated context construction, channel/field visibility, and permission changes during subscriptions |
+| Access control | Explicit subscription policy grants the channel and projection. Record-level read checks apply to snapshots and matching live changes | Proactive permission invalidation without a matching change |
 | Custom methods | A typed read-modify-write operation that reuses the authorised record | Policy checks, revision/incarnation guards, rejection without mutation, and avoiding redundant reads |
 | WebSocket protocol | Multiplex requests, responses and subscription events on one connection | Wire format, request correlation, authentication, errors, cancellation, limits and ambiguous write outcomes |
 | Schema core | Domain IDs, checked revisions, typed filters, distinct create/update/patch inputs | ID generation, timestamps, omitted/null/set patch states, capability representation |
@@ -157,4 +157,6 @@ These are proposals, not accepted defaults. The earlier transaction-log, MongoDB
 - Cat Café uses this coordinator for its owner-authorised shift subscription. A subscription gap closes the example client connection so the player can reload. An uncertain write seals the coordinator, including further coordinated writes, until the service can establish a trustworthy boundary.
 - MongoDB's optional `subscriptions` feature captures native bulk and atomic changes. Independent successes publish in input order within each native batch. Repeated IDs run in consecutive native batches so intermediate revisions are captured. Atomic batches capture within one transaction and publish one ordered change set after confirmed commit. A rollback publishes nothing.
 - A capture failure preserves confirmed receipts. If an outcome or its change cannot be confirmed, the feed delivers any already confirmed prefix followed by a terminal gap. The coordinator withholds new snapshots and writes until a trustworthy boundary can be established.
-- Generated channels and projections and a reusable subscription wire protocol remain open.
+- Schemas opt into generated service-wide, ID, single-field and compound channels with `#[firehawk(subscriptions)]`. Generated channels use the same keys for indexed snapshot filters and live routing. Only fields marked `#[firehawk(project)]` can appear in generated projections. Omitted fields stay absent, selected nulls stay null, and deletion events expose only the ID and incarnation.
+- The service request API requires an explicit policy grant for the channel and fields, and rechecks it before each matching publication. ID subscriptions also use the existing ID-read check. Snapshot limits reject oversized results without opening a partial feed. Cat Café uses the generated owner and ID matchers and keeps its computed shift view.
+- A reusable subscription wire protocol remains open.

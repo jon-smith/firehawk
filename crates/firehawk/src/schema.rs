@@ -1,6 +1,6 @@
 use std::marker::PhantomData;
 
-use crate::Service;
+use crate::{Record, Service};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FieldMetadata {
@@ -53,6 +53,31 @@ pub trait Schema: Sized + Send + Sync {
     const MUTABLE_FIELDS: &'static [&'static str];
 
     fn create_data(input: Self::Create) -> Self;
+}
+
+/// Opt in with `#[firehawk(subscriptions)]` and mark each client-visible field with
+/// `#[firehawk(project)]`. The generated default projection selects no data fields.
+///
+/// Channel keys are cloned for snapshot queries and compared by equality for live
+/// routing. Selected values are cloned into the projected record.
+pub trait SubscriptionSchema: Schema {
+    type Channel: SubscriptionChannel<Self>;
+    type Projection: Send + Sync;
+    type Projected: Send;
+
+    const PROJECTABLE_FIELDS: &'static [&'static str];
+
+    fn project(&self, selection: &Self::Projection) -> Self::Projected;
+}
+
+pub enum SubscriptionScope<'a, D: Schema> {
+    Id(&'a D::Id),
+    Filter(D::Filter),
+}
+
+pub trait SubscriptionChannel<D: Schema>: Send + Sync {
+    fn scope(&self) -> SubscriptionScope<'_, D>;
+    fn matches(&self, record: &Record<D::Id, D>) -> bool;
 }
 
 /// Default service for a derived schema; define a custom Service for specialised contracts.
@@ -169,5 +194,56 @@ mod tests {
             json!({"owner":null})
         );
         assert_eq!(from_str::<RoomFilter>("{}").expect("all").owner, None);
+    }
+    #[cfg(feature = "serde")]
+    #[test]
+    fn generated_wire_types_reject_undeclared_fields_and_preserve_selected_nulls() {
+        use serde_json::{from_str, json, to_value};
+
+        #[derive(crate::Schema)]
+        #[firehawk(name = "rooms", id = String, serde, subscriptions, channel = [owner, floor])]
+        struct Room {
+            #[firehawk(immutable, channel)]
+            owner: Option<String>,
+            #[firehawk(immutable)]
+            floor: u32,
+            #[firehawk(project)]
+            note: Option<String>,
+            secret: String,
+        }
+
+        let channel: RoomChannel =
+            from_str(r#"{"channel":"by_owner_and_floor","key":{"owner":"player","floor":2}}"#)
+                .expect("compound channel");
+        assert!(matches!(channel.scope(), SubscriptionScope::Filter(filter)
+            if filter.owner.as_ref().and_then(Option::as_deref) == Some("player") && filter.floor == Some(2)));
+        assert!(from_str::<RoomChannel>(r#"{"channel":"by_floor","key":{"floor":2}}"#).is_err());
+        assert!(
+            from_str::<RoomChannel>(r#"{"channel":"by_owner_and_floor","key":{"owner":"player"}}"#)
+                .is_err()
+        );
+        assert!(from_str::<RoomChannel>(r#"{"channel":"by_owner","key":{}}"#).is_err());
+        let nullable: RoomChannel = from_str(r#"{"channel":"by_owner","key":{"owner":null}}"#)
+            .expect("explicit nullable key");
+        assert!(
+            matches!(nullable.scope(), SubscriptionScope::Filter(filter) if filter.owner == Some(None))
+        );
+        assert!(from_str::<RoomProjection>(r#"{"secret":true}"#).is_err());
+        let room = Room {
+            owner: Some("player".into()),
+            floor: 2,
+            note: None,
+            secret: "hidden".into(),
+        };
+        assert_eq!(room.secret, "hidden");
+        assert_eq!(Room::PROJECTABLE_FIELDS, ["note"]);
+        assert_eq!(
+            to_value(room.project(&RoomProjection::default())).expect("empty projection"),
+            json!({})
+        );
+        assert_eq!(
+            to_value(room.project(&RoomProjection { note: true })).expect("selected null"),
+            json!({"note":null})
+        );
     }
 }

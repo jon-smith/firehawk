@@ -27,7 +27,10 @@ pub use policy::{
     Existing, PatchCheck, Policy, PolicyError, RemoveCheck, StateRequirement, UpdateCheck,
     WriteCheck,
 };
-pub use schema::{FieldMetadata, Schema, SchemaMetadata, SchemaService};
+pub use schema::{
+    FieldMetadata, Schema, SchemaMetadata, SchemaService, SubscriptionChannel, SubscriptionSchema,
+    SubscriptionScope,
+};
 pub use service::{
     AtomicStorage, CreateManyStorage, CreateStorage, Page, PatchManyStorage, PatchStorage, Query,
     RemoveManyStorage, RemoveStorage, Service, ServicePage, ServiceQuery, ServiceReceipt,
@@ -42,6 +45,32 @@ pub mod __private {
         deserializer: D,
     ) -> Result<T, D::Error> {
         T::deserialize(deserializer)
+    }
+
+    pub fn deserialize_empty_projection<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<(), D::Error> {
+        use serde::de::{Error, IgnoredAny, MapAccess, Visitor};
+        use std::fmt;
+
+        struct EmptyProjection;
+
+        impl<'de> Visitor<'de> for EmptyProjection {
+            type Value = ();
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("an empty projection object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<(), A::Error> {
+                if map.next_key::<IgnoredAny>()?.is_some() {
+                    return Err(A::Error::custom("this schema has no projectable fields"));
+                }
+                Ok(())
+            }
+        }
+
+        deserializer.deserialize_map(EmptyProjection)
     }
 
     pub fn deserialize_present<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
