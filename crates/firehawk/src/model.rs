@@ -173,11 +173,34 @@ pub enum Patch<T> {
 
 impl<T> Patch<T> {
     #[must_use]
+    pub const fn is_unchanged(&self) -> bool {
+        matches!(self, Self::Unchanged)
+    }
+
+    #[must_use]
     pub fn apply(self, current: T) -> T {
         match self {
             Self::Unchanged => current,
             Self::Set(value) => value,
         }
+    }
+}
+
+/// Serialise a set value directly. Omit unchanged fields at the containing schema.
+#[cfg(feature = "serde")]
+impl<T: serde::Serialize> serde::Serialize for Patch<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Set(value) => value.serialize(serializer),
+            Self::Unchanged => Err(serde::ser::Error::custom("omit unchanged patch fields")),
+        }
+    }
+}
+
+#[cfg(feature = "serde")]
+impl<'de, T: serde::Deserialize<'de>> serde::Deserialize<'de> for Patch<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        T::deserialize(deserializer).map(Self::Set)
     }
 }
 

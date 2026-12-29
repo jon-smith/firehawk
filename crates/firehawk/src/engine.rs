@@ -1,3 +1,4 @@
+mod modify;
 mod preflight;
 
 use preflight::{PreflightError, existing, guard_target, rejected};
@@ -142,18 +143,33 @@ where
         input: S::Update,
     ) -> Result<ServiceRecord<S>, Error<A::Error>> {
         S::validate_update(&input).map_err(Error::Validation)?;
-        let mut target = target.into();
+        let target = target.into();
         let records = self
             .load_existing(&[&target], P::UPDATE_STATE)
             .await
             .map_err(|failure| failure.error)?;
+        self.commit_update(target, input, records.first()).await
+    }
+
+    async fn commit_update(
+        &self,
+        mut target: WriteTarget<S::Id>,
+        input: S::Update,
+        record: Option<&ServiceRecord<S>>,
+    ) -> Result<ServiceRecord<S>, Error<A::Error>> {
+        let existing = match P::UPDATE_STATE {
+            StateRequirement::InputOnly => Existing::NotRequested,
+            StateRequirement::Existing => {
+                Existing::Record(record.ok_or(Error::InvalidResponse("missing existing record"))?)
+            }
+        };
         let checks = [WriteCheck {
             target: &target,
             input: &input,
-            existing: existing(&records, 0),
+            existing,
         }];
         self.policy.before_update(self.context, &checks).await?;
-        guard_target(&mut target, records.first());
+        guard_target(&mut target, record);
         self.storage.update(target, input).await
     }
 }

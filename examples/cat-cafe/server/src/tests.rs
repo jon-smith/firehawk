@@ -7,9 +7,11 @@ use std::{
 
 use firehawk::{
     BatchResult, Incarnation, Metadata, Policy, PolicyError, ServicePage, ServiceQuery, Storage,
+    WriteTarget,
 };
 
 use super::*;
+use crate::schema::UpdateShift;
 
 struct TestStorage(Mutex<ShiftRecord>);
 
@@ -41,11 +43,11 @@ impl Storage<Shifts> for TestStorage {
             .collect()))
     }
 
-    async fn find(
+    fn find(
         &self,
-        query: ServiceQuery<Shifts>,
-    ) -> Result<ServicePage<Shifts>, Error<Infallible>> {
-        match query.filter {}
+        _query: ServiceQuery<Shifts>,
+    ) -> impl Future<Output = Result<ServicePage<Shifts>, Error<Infallible>>> + Send {
+        ready(Err(Error::Unsupported("fixture query")))
     }
 }
 
@@ -76,7 +78,7 @@ impl TestStorage {
             return Err(Error::Conflict { expected });
         }
         record.metadata.revision = expected.checked_next().ok_or(Error::RevisionExhausted)?;
-        record.data.game = input.game;
+        record.data.game = input.update.game;
         Ok(record.clone())
     }
 }
@@ -171,7 +173,7 @@ async fn raw_updates_cannot_forge_progress_or_bypass_owner_and_revision_guards()
                 WriteTarget::at_record(&initial),
                 UpdateShift {
                     turn,
-                    game: game.clone()
+                    update: ShiftUpdate { game: game.clone() }
                 }
             )
             .await,
@@ -179,7 +181,13 @@ async fn raw_updates_cannot_forge_progress_or_bypass_owner_and_revision_guards()
     ));
     assert!(matches!(
         request
-            .update(initial.id.clone(), UpdateShift { turn, game })
+            .update(
+                initial.id.clone(),
+                UpdateShift {
+                    turn,
+                    update: ShiftUpdate { game }
+                }
+            )
             .await,
         Err(Error::Validation(_))
     ));
@@ -189,7 +197,9 @@ async fn raw_updates_cannot_forge_progress_or_bypass_owner_and_revision_guards()
                 WriteTarget::at_record(&initial),
                 UpdateShift {
                     turn,
-                    game: initial.data.game.clone()
+                    update: ShiftUpdate {
+                        game: initial.data.game.clone()
+                    }
                 }
             )
             .await,
@@ -202,11 +212,13 @@ async fn raw_updates_cannot_forge_progress_or_bypass_owner_and_revision_guards()
 async fn creation_policy_requires_the_authenticated_owner() {
     let owner = PlayerId::new("owner").expect("owner");
     let stranger = PlayerId::new("stranger").expect("stranger");
-    assert!(OwnerPolicy.before_create(&owner, &[&owner]).await.is_ok());
+    let own = ShiftCreate {
+        owner: owner.clone(),
+    };
+    let foreign = ShiftCreate { owner: stranger };
+    assert!(OwnerPolicy.before_create(&owner, &[&own]).await.is_ok());
     assert!(matches!(
-        OwnerPolicy
-            .before_create(&owner, &[&owner, &stranger])
-            .await,
+        OwnerPolicy.before_create(&owner, &[&own, &foreign]).await,
         Err(PolicyError::Forbidden)
     ));
 }

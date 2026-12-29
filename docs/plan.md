@@ -1,6 +1,6 @@
 # Firehawk plan
 
-Status: phases 0–3 merged; Cat Café is the example application driving phase 4. Source: “Plan Rust Framework” discussion and subsequent project setup. Resolve decisions within the phase they affect, before implementing dependent behaviour.
+Status: phases 0–3 merged; phase 4 implemented and locally reviewed on cat-cafe; live MongoDB verification pending. Source: “Plan Rust Framework” discussion and subsequent project setup. Resolve decisions within the phase they affect, before implementing dependent behaviour.
 
 ## Phases
 
@@ -122,3 +122,14 @@ These are proposals, not accepted defaults. The earlier transaction-log, MongoDB
 - Split write preflight into fetch, authorisation, and pure condition-validation steps. Clarified adapter condition/incarnation requirements and batch rejection messages.
 - Updated AGENTS.md test placement guidance. Integration tests retain cooperating policy/engine/storage and real MongoDB scenarios; the ID compatibility test sits beside the engine.
 - Fresh review checked design, readability, simplicity, type safety, API usability, performance, and test value. Corrected the atomic compile-fail example so it fails on the missing transaction capability, rather than unrelated ID bounds. No remaining actionable findings.
+
+
+## Phase 4 progress
+
+- Added a separate proc-macro crate using syn and quote. The `Schema` derive supports named, non-generic record structs, domain IDs, server-initialised create fields, immutable fields, and single/compound immutable channels. Generated inputs exclude immutable fields from update/patch and server-initialised fields from create.
+- Generated `SchemaService` supplies the standard service contract. Specialised services may retain handwritten operation contracts while reusing generated types and mappings. Metadata exposes record fields, declared channels and Rust type names; it is not yet a portable wire schema.
+- Opt-in serde generation distinguishes omitted, nullable and set fields, rejects unknown fields and requires complete create/update inputs. The MongoDB adapter generates literal equality filters, deterministic ID pagination, mutable field mappings and channel indexes. Query mapping is now fallible to propagate serialization failures.
+- Added `ServiceRequest::modify` and typed `UpdateMethod`/`MethodPolicy` contracts. The engine authorises and reads once, validates the transformation, runs the same update checks as ordinary writes, and guards the write with revision and incarnation. Method rejection returns the authorised unchanged snapshot; conflicts are not retried.
+- Cat Café uses generated shift inputs and an owner channel, plus a typed play-turn method. Raw replacements still require a legal transition and an explicit revision. The frontend remains local until phase 5.
+- Scope: custom methods currently cover guarded single-record updates. Transport routing, portable wire schema/type registration, and more general custom operations remain to be designed as concrete consumers require them. Arbitrary query combinations are not subscription declarations.
+- Reviewed the shared update lifecycle, immutable channel enforcement, nullable input semantics, generated MongoDB mappings and method authorisation. Formatting, strict Clippy, workspace build, 42 workspace tests/doctests and the no-default-features core tests passed. The 21 live MongoDB tests remain unverified locally.

@@ -426,9 +426,19 @@ checksum = "4bdf85a5bc8b49a7a104626cda0d7687a65acf630529b5486b88f92a0d1160c1"
 name = "firehawk"
 version = "0.1.0"
 dependencies = [
+ "firehawk-derive",
  "serde",
  "serde_json",
  "uuid",
+]
+
+[[package]]
+name = "firehawk-derive"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

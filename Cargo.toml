@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/firehawk", "crates/firehawk-mongo", "examples/cat-cafe/server"]
+members = ["crates/firehawk", "crates/firehawk-derive", "crates/firehawk-mongo", "examples/cat-cafe/server"]
 resolver = "3"
 
 [workspace.package]

@@ -318,7 +318,11 @@ async fn revision_exhaustion_cannot_modify_or_wrap_a_record() -> Result<()> {
 impl MongoSchema for Cats {
     const COLLECTION: &'static str = "cats";
 
-    fn query(filter: CafeFilter, order: CatOrder, after: Option<CatId>) -> MongoQuery {
+    fn query(
+        filter: CafeFilter,
+        order: CatOrder,
+        after: Option<CatId>,
+    ) -> std::result::Result<MongoQuery, MongoError> {
         let mut filter = doc! { "data.cafe_id": filter.0.as_str() };
         if let Some(after) = after {
             filter.insert("_id", doc! { "$gt": after.0.as_str() });
@@ -326,7 +330,7 @@ impl MongoSchema for Cats {
         let sort = match order {
             CatOrder::Id => doc! { "_id": 1 },
         };
-        MongoQuery { filter, sort }
+        Ok(MongoQuery { filter, sort })
     }
 
     fn cursor(record: &ServiceRecord<Self>) -> CatId {
@@ -879,3 +883,80 @@ async fn malformed_stored_values_cannot_bypass_restricted_types() -> Result<()> 
 }
 
 mod regression;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, firehawk::Schema)]
+#[firehawk(name = "generated_cats", id = NonEmptyString, serde, channel = [cafe, room])]
+struct GeneratedCat {
+    #[firehawk(immutable, channel)]
+    cafe: NonEmptyString,
+    #[firehawk(immutable)]
+    room: NonEmptyString,
+    name: NonEmptyString,
+    note: Option<NonEmptyString>,
+}
+
+#[tokio::test]
+#[ignore = "requires FIREHAWK_MONGODB_URI pointing to an isolated MongoDB instance"]
+async fn derived_schema_maps_crud_and_compound_channel_queries() -> Result<()> {
+    type GeneratedCats = firehawk::SchemaService<GeneratedCat>;
+    let database = database().await?;
+    let engine =
+        ServiceEngine::<GeneratedCats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let request = engine.with_context(&());
+    let cafe = NonEmptyString::new("cafe")?;
+    let room = NonEmptyString::new("room")?;
+    let created = request
+        .create(GeneratedCatCreate {
+            cafe: cafe.clone(),
+            room: room.clone(),
+            name: NonEmptyString::new("Mochi")?,
+            note: Some(NonEmptyString::new("nap")?),
+        })
+        .await?;
+    request
+        .create(GeneratedCatCreate {
+            cafe: cafe.clone(),
+            room: NonEmptyString::new("other")?,
+            name: NonEmptyString::new("Nori")?,
+            note: None,
+        })
+        .await?;
+    let updated = request
+        .update(
+            WriteTarget::at_record(&created),
+            GeneratedCatUpdate {
+                name: NonEmptyString::new("Miso")?,
+                note: Some(NonEmptyString::new("snack")?),
+            },
+        )
+        .await?;
+    let cleared = request
+        .patch(
+            WriteTarget::at_record(&updated),
+            GeneratedCatPatch {
+                note: Patch::Set(None),
+                ..GeneratedCatPatch::default()
+            },
+        )
+        .await?;
+    assert_eq!(cleared.data.name.as_str(), "Miso");
+    assert_eq!(cleared.data.note, None);
+    assert_eq!(cleared.data.cafe, cafe);
+    assert_eq!(cleared.data.room, room);
+    let page = request
+        .find(Query {
+            filter: GeneratedCatFilter {
+                cafe: Some(cafe),
+                room: Some(room),
+            },
+            order: (),
+            limit: NonZeroUsize::MIN,
+            after: None,
+        })
+        .await?;
+    assert_eq!(page.items, vec![cleared.clone()]);
+    assert_eq!(page.next, None);
+    assert_eq!(request.get(&created.id).await?, cleared);
+    database.drop().await?;
+    Ok(())
+}

@@ -4,54 +4,66 @@ use std::{
 };
 
 use firehawk::{
-    Existing, Policy, PolicyError, Service, ServiceRecord, StateRequirement, UpdateCheck,
-    ValidationError,
+    Existing, MethodPolicy, Policy, PolicyError, Revision, SchemaService, Service, ServiceRecord,
+    StateRequirement, UpdateCheck, UpdateMethod, ValidationError, WriteTarget,
 };
 use firehawk_mongo::{MongoError, MongoQuery, MongoSchema, MongoWriteSchema};
-use mongodb::bson::{self, Document, doc};
+use mongodb::{IndexModel, bson::Document};
 
-use crate::{Game, PlayerId, Shift, ShiftId, Turn};
+use crate::{PlayerId, Shift, ShiftCreate, ShiftFilter, ShiftId, ShiftUpdate, Turn, TurnRejection};
 
 pub struct Shifts;
 
 pub struct UpdateShift {
     pub turn: Turn,
-    pub game: Game,
+    pub update: ShiftUpdate,
 }
 
 impl Service for Shifts {
     type Id = ShiftId;
     type Data = Shift;
-    type Create = PlayerId;
+    type Create = ShiftCreate;
     type Update = UpdateShift;
     type Patch = Infallible;
-    type Filter = Infallible;
+    type Filter = ShiftFilter;
     type Order = ();
-    type Cursor = ();
+    type Cursor = ShiftId;
+
+    fn schema_metadata() -> Option<firehawk::SchemaMetadata> {
+        SchemaService::<Shift>::schema_metadata()
+    }
 }
 
 impl MongoSchema for Shifts {
-    const COLLECTION: &'static str = "cat_cafe_shifts";
+    const COLLECTION: &'static str = <SchemaService<Shift> as MongoSchema>::COLLECTION;
 
-    fn query(filter: Infallible, (): (), _after: Option<()>) -> MongoQuery {
-        match filter {}
+    fn query(
+        filter: ShiftFilter,
+        (): (),
+        after: Option<ShiftId>,
+    ) -> Result<MongoQuery, MongoError> {
+        SchemaService::<Shift>::query(filter, (), after)
     }
 
-    fn cursor(_record: &ServiceRecord<Self>) {}
+    fn cursor(record: &ServiceRecord<Self>) -> ShiftId {
+        record.id.clone()
+    }
+
+    fn indexes() -> Vec<IndexModel> {
+        SchemaService::<Shift>::indexes()
+    }
 }
 
 impl MongoWriteSchema for Shifts {
-    const MUTABLE_FIELDS: &'static [&'static str] = &["game"];
+    const MUTABLE_FIELDS: &'static [&'static str] =
+        <SchemaService<Shift> as MongoWriteSchema>::MUTABLE_FIELDS;
 
-    fn create_data(owner: PlayerId) -> Shift {
-        Shift {
-            owner,
-            game: Game::open(),
-        }
+    fn create_data(input: ShiftCreate) -> Shift {
+        SchemaService::<Shift>::create_data(input)
     }
 
     fn update_fields(input: UpdateShift) -> Result<Document, MongoError> {
-        Ok(doc! { "game": bson::to_bson(&input.game)? })
+        SchemaService::<Shift>::update_fields(input.update)
     }
 
     fn patch_fields(input: Infallible) -> Result<Document, MongoError> {
@@ -87,9 +99,9 @@ impl Policy<Shifts> for OwnerPolicy {
     fn before_create(
         &self,
         player: &PlayerId,
-        inputs: &[&PlayerId],
+        inputs: &[&ShiftCreate],
     ) -> impl Future<Output = Result<(), PolicyError>> + Send {
-        ready(authorize(inputs.iter().all(|owner| *owner == player)))
+        ready(authorize(inputs.iter().all(|input| &input.owner == player)))
     }
 
     fn before_update(
@@ -118,10 +130,49 @@ fn validate_update(check: &UpdateCheck<'_, Shifts>) -> Result<(), PolicyError> {
             "a revision is required".into(),
         )));
     }
-    if record.data.game.play(check.input.turn).as_ref() != Ok(&check.input.game) {
+    if record.data.game.play(check.input.turn).as_ref() != Ok(&check.input.update.game) {
         return Err(PolicyError::Validation(ValidationError(
             "invalid turn result".into(),
         )));
     }
     Ok(())
+}
+
+pub struct PlayTurn;
+
+pub struct PlayTurnInput {
+    pub id: ShiftId,
+    pub revision: Revision,
+    pub turn: Turn,
+}
+
+impl UpdateMethod<Shifts> for PlayTurn {
+    const NAME: &'static str = "play_turn";
+    type Input = PlayTurnInput;
+    type Rejection = TurnRejection;
+
+    fn target(input: &Self::Input) -> WriteTarget<ShiftId> {
+        WriteTarget::at_revision(input.id.clone(), input.revision)
+    }
+
+    fn transform(
+        input: Self::Input,
+        record: &ServiceRecord<Shifts>,
+    ) -> Result<UpdateShift, TurnRejection> {
+        let game = record.data.game.play(input.turn)?;
+        Ok(UpdateShift {
+            turn: input.turn,
+            update: ShiftUpdate { game },
+        })
+    }
+}
+
+impl MethodPolicy<Shifts, PlayTurn> for OwnerPolicy {
+    fn before_method(
+        &self,
+        _player: &PlayerId,
+        _input: &PlayTurnInput,
+    ) -> impl Future<Output = Result<(), PolicyError>> + Send {
+        ready(Ok(()))
+    }
 }

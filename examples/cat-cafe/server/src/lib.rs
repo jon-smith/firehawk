@@ -4,14 +4,14 @@ mod schema;
 pub use game::{Action, Care, Cat, Game, Turn, TurnRejection};
 
 use firehawk::{
-    Error, NonEmptyString, Record, Revision, ServiceEngine, ServiceRequest, UpdateStorage,
-    ValidationError, WriteTarget,
+    Error, ModifyOutcome, NonEmptyString, Record, Revision, Schema, ServiceEngine, ServiceRequest,
+    UpdateStorage, ValidationError,
 };
 use firehawk_mongo::{MongoError, MongoStorage};
 use mongodb::Database;
 use serde::{Deserialize, Serialize};
 
-use schema::{OwnerPolicy, Shifts, UpdateShift};
+use schema::{OwnerPolicy, PlayTurn, PlayTurnInput, Shifts};
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -43,9 +43,12 @@ impl ShiftId {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Schema)]
+#[firehawk(name = "cat_cafe_shifts", id = ShiftId, serde)]
 pub struct Shift {
+    #[firehawk(immutable, channel)]
     owner: PlayerId,
+    #[firehawk(create_with = Game::open)]
     game: Game,
 }
 
@@ -100,7 +103,11 @@ pub struct CafeRequest<'a> {
 
 impl CafeRequest<'_> {
     pub async fn open_shift(&self) -> Result<ShiftRecord, Error<MongoError>> {
-        self.request.create(self.player.clone()).await
+        self.request
+            .create(ShiftCreate {
+                owner: self.player.clone(),
+            })
+            .await
     }
 
     pub async fn get_shift(&self, id: &ShiftId) -> Result<ShiftRecord, Error<MongoError>> {
@@ -125,23 +132,20 @@ async fn play_turn<A: UpdateStorage<Shifts>>(
     revision: Revision,
     turn: Turn,
 ) -> Result<TurnOutcome, Error<A::Error>> {
-    let current = request.get(id).await.map_err(|error| match error {
-        Error::NotFound => Error::Conflict { expected: revision },
-        error => error,
-    })?;
-    if current.metadata.revision != revision {
-        return Err(Error::Conflict { expected: revision });
-    }
-    match current.data.game.play(turn) {
-        Ok(game) => request
-            .update(WriteTarget::at_record(&current), UpdateShift { turn, game })
-            .await
-            .map(TurnOutcome::Played),
-        Err(reason) => Ok(TurnOutcome::Rejected {
-            shift: current,
+    let outcome = request
+        .call::<PlayTurn>(PlayTurnInput {
+            id: id.clone(),
+            revision,
+            turn,
+        })
+        .await?;
+    Ok(match outcome {
+        ModifyOutcome::Updated(record) => TurnOutcome::Played(record),
+        ModifyOutcome::Rejected { record, reason } => TurnOutcome::Rejected {
+            shift: record,
             reason,
-        }),
-    }
+        },
+    })
 }
 
 #[cfg(test)]

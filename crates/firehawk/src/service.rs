@@ -1,7 +1,8 @@
 use std::{future::Future, num::NonZeroUsize};
 
 use crate::{
-    AtomicResult, BatchResult, Error, Mutation, Record, ValidationError, WriteReceipt, WriteTarget,
+    AtomicResult, BatchResult, Error, Mutation, Record, SchemaMetadata, ValidationError,
+    WriteReceipt, WriteTarget,
 };
 
 pub type ServiceRecord<S> = Record<<S as Service>::Id, <S as Service>::Data>;
@@ -10,7 +11,7 @@ pub type ServiceQuery<S> =
 pub type ServicePage<S> = Page<ServiceRecord<S>, <S as Service>::Cursor>;
 pub type ServiceReceipt<S> = WriteReceipt<<S as Service>::Id>;
 
-/// Hand-written schema contract, later implementable by derive macros. Use domain ID types;
+/// Service contract, hand-written or backed by a derived schema. Use domain ID types;
 /// create/update/patch inputs exclude framework metadata and immutable fields as appropriate.
 pub trait Service: Send + Sync {
     type Id: Send + Sync;
@@ -21,6 +22,11 @@ pub trait Service: Send + Sync {
     type Filter: Send;
     type Order: Send;
     type Cursor: Send;
+
+    #[must_use]
+    fn schema_metadata() -> Option<SchemaMetadata> {
+        None
+    }
 
     fn validate_create(_input: &Self::Create) -> Result<(), ValidationError> {
         Ok(())

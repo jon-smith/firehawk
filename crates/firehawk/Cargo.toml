@@ -10,6 +10,7 @@ publish = false
 serde = ["dep:serde", "uuid/serde"]
 
 [dependencies]
+firehawk-derive = { path = "../firehawk-derive" }
 uuid = { version = "1", features = ["v7"] }
 serde = { version = "1", features = ["derive"], optional = true }
 

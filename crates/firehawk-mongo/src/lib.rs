@@ -4,6 +4,7 @@ mod atomic;
 mod bulk;
 mod codec;
 mod error;
+mod generated;
 mod plan;
 mod response;
 mod revision;
