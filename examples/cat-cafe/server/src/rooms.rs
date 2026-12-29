@@ -12,14 +12,19 @@ use firehawk::{
     ServiceQuery, ServiceRecord, StateRequirement, UpdateCheck, UpsertCondition, UpsertPolicy,
     UpsertService, WriteTarget,
     subscription::{
-        ProjectedChange, PublicationCoordinator, PublishingStorage, Subscription,
+        Change, Feed, ProjectedChange, PublicationCoordinator, PublishingStorage, Subscription,
         SubscriptionPolicy,
     },
 };
-use firehawk_mongo::{MongoError, MongoQuery, MongoSchema, MongoStorage, MongoUpsertSchema};
+use firehawk_mongo::{
+    MongoError, MongoQuery, MongoSchema, MongoStorage, MongoUpsertSchema, MongoWriteSchema,
+};
 use firehawk_ws::{Procedure, RpcError};
 use futures_util::stream;
-use mongodb::Database;
+use mongodb::{
+    Database, IndexModel,
+    bson::{Document, doc},
+};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, mpsc, watch};
 use uuid::Uuid;
@@ -54,7 +59,61 @@ struct Room {
     cats: Vec<Resident>,
 }
 
-type Rooms = SchemaService<Room>;
+struct Rooms;
+
+impl Service for Rooms {
+    type Id = String;
+    type Data = Room;
+    type Create = RoomCreate;
+    type Update = RoomUpdate;
+    type Patch = RoomPatch;
+    type Filter = RoomFilter;
+    type Order = ();
+    type Cursor = String;
+
+    fn schema_metadata() -> Option<firehawk::SchemaMetadata> {
+        SchemaService::<Room>::schema_metadata()
+    }
+}
+
+impl MongoSchema for Rooms {
+    const COLLECTION: &'static str = <SchemaService<Room> as MongoSchema>::COLLECTION;
+
+    fn query(filter: RoomFilter, (): (), after: Option<String>) -> Result<MongoQuery, MongoError> {
+        let mut query = SchemaService::<Room>::query(filter, (), None)?;
+        if let Some(after) = after {
+            query.filter.insert("_id", doc! { "$lt": after });
+        }
+        query.sort = doc! { "_id": -1 };
+        Ok(query)
+    }
+
+    fn cursor(record: &ServiceRecord<Self>) -> String {
+        record.id.clone()
+    }
+
+    fn indexes() -> Vec<IndexModel> {
+        SchemaService::<Room>::indexes()
+    }
+}
+
+impl MongoWriteSchema for Rooms {
+    const MUTABLE_FIELDS: &'static [&'static str] =
+        <SchemaService<Room> as MongoWriteSchema>::MUTABLE_FIELDS;
+
+    fn create_data(input: RoomCreate) -> Room {
+        SchemaService::<Room>::create_data(input)
+    }
+
+    fn update_fields(input: RoomUpdate) -> Result<Document, MongoError> {
+        SchemaService::<Room>::update_fields(input)
+    }
+
+    fn patch_fields(input: RoomPatch) -> Result<Document, MongoError> {
+        SchemaService::<Room>::patch_fields(input)
+    }
+}
+
 type RoomStorage = PublishingStorage<Rooms, MongoStorage<Rooms>>;
 
 struct RoomPolicy;
@@ -341,8 +400,23 @@ struct ListInput {
 }
 
 #[derive(Serialize)]
+struct DirectoryEntry {
+    id: String,
+    name: String,
+    owned: bool,
+}
+
+fn directory_entry(id: String, room: &Room, player: &PlayerId) -> DirectoryEntry {
+    DirectoryEntry {
+        id,
+        name: room.name.clone(),
+        owned: &room.owner == player,
+    }
+}
+
+#[derive(Serialize)]
 struct RoomPage {
-    items: Vec<RoomView>,
+    items: Vec<DirectoryEntry>,
     next: Option<String>,
 }
 
@@ -353,27 +427,142 @@ impl Procedure<Connection> for List {
     type Output = RoomPage;
 
     async fn call(context: &Connection, input: ListInput) -> Result<RoomPage, RpcError> {
-        let page = context
-            .cafe
-            .world
-            .rooms
-            .with_context(&context.player)
-            .find(Query {
-                filter: RoomFilter::default(),
-                order: (),
-                limit: NonZeroUsize::new(CAFE_PAGE).unwrap_or(NonZeroUsize::MIN),
-                after: input.after,
-            })
-            .await?;
-        Ok(RoomPage {
-            next: page.next,
-            items: page
-                .items
-                .into_iter()
-                .map(|record| view(record.id, record.data, &context.player))
-                .collect(),
-        })
+        Ok(directory_page(&context.cafe.world, &context.player, input.after).await?)
     }
+}
+
+async fn directory_page(
+    world: &World,
+    player: &PlayerId,
+    after: Option<String>,
+) -> Result<RoomPage, firehawk::Error<MongoError>> {
+    let page = world
+        .rooms
+        .with_context(player)
+        .find(Query {
+            filter: RoomFilter::default(),
+            order: (),
+            limit: NonZeroUsize::new(CAFE_PAGE).unwrap_or(NonZeroUsize::MIN),
+            after,
+        })
+        .await?;
+    Ok(RoomPage {
+        next: page.next,
+        items: page
+            .items
+            .into_iter()
+            .map(|record| directory_entry(record.id, &record.data, player))
+            .collect(),
+    })
+}
+
+pub struct DirectoryFeed {
+    request: Uuid,
+    feed: Feed<Rooms>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DirectoryInput {
+    request: Option<Uuid>,
+}
+
+struct WatchDirectory;
+
+impl Procedure<Connection> for WatchDirectory {
+    const ROUTE: &'static str = "cafes.watch_directory";
+    type Input = DirectoryInput;
+    type Output = Option<RoomPage>;
+
+    async fn call(context: &Connection, input: DirectoryInput) -> Result<Self::Output, RpcError> {
+        let (feed, page) = if let Some(request) = input.request {
+            let world = &context.cafe.world;
+            let snapshot = world
+                .publication
+                .snapshot(directory_page(world, &context.player, None))
+                .await?;
+            (
+                Some(DirectoryFeed {
+                    request,
+                    feed: snapshot.feed,
+                }),
+                Some(snapshot.value),
+            )
+        } else {
+            (None, None)
+        };
+        context
+            .directory
+            .try_send(feed)
+            .map_err(|_| RpcError::Internal)?;
+        Ok(page)
+    }
+}
+
+#[derive(Serialize)]
+pub struct DirectoryEvent {
+    request: Uuid,
+    #[serde(flatten)]
+    update: DirectoryUpdate,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+enum DirectoryUpdate {
+    DirectoryCreated { rooms: Vec<DirectoryEntry> },
+    DirectoryGap,
+}
+
+impl DirectoryFeed {
+    async fn next(&mut self, player: &PlayerId) -> DirectoryUpdate {
+        while let Some(Ok(publication)) = self.feed.next().await {
+            let rooms: Vec<_> = publication
+                .changes
+                .iter()
+                .filter_map(|change| {
+                    if let Change::Created(record) = change {
+                        Some(directory_entry(record.id.clone(), &record.data, player))
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            if !rooms.is_empty() {
+                return DirectoryUpdate::DirectoryCreated { rooms };
+            }
+        }
+        DirectoryUpdate::DirectoryGap
+    }
+}
+
+pub fn directory_events(
+    feeds: mpsc::Receiver<Option<DirectoryFeed>>,
+    player: PlayerId,
+) -> impl futures_util::Stream<Item = DirectoryEvent> {
+    stream::unfold(
+        (feeds, player, None::<DirectoryFeed>),
+        |(mut feeds, player, mut active)| async move {
+            loop {
+                let Some(feed) = &mut active else {
+                    active = feeds.recv().await?;
+                    continue;
+                };
+                let update = tokio::select! {
+                    biased;
+                    next = feeds.recv() => {
+                        active = next?;
+                        continue;
+                    }
+                    update = feed.next(&player) => update,
+                };
+                let request = feed.request;
+                if matches!(update, DirectoryUpdate::DirectoryGap) {
+                    active = None;
+                }
+                return Some((DirectoryEvent { request, update }, (feeds, player, active)));
+            }
+        },
+    )
 }
 
 #[derive(Deserialize)]
@@ -695,6 +884,7 @@ pub fn register(
     router: &mut firehawk_ws::Router<Connection>,
 ) -> Result<(), firehawk_ws::DuplicateRoute> {
     router.register::<List>()?;
+    router.register::<WatchDirectory>()?;
     router.register::<Create>()?;
     router.register::<Enter>()?;
     router.register::<Move>()?;

@@ -271,11 +271,33 @@ async fn rename(socket: &mut Socket, request: &str, cat: &Value, name: &str) -> 
     .await
 }
 
+async fn exercise_directory(
+    owner: &mut Socket,
+    visitor: &mut Socket,
+) -> TestResult<(Value, Value)> {
+    let directory = uuid::Uuid::new_v4().to_string();
+    let subscribed = room_call(visitor, "watch_directory", json!({"request":directory})).await?;
+    assert_eq!(subscribed.pointer("/result/items"), Some(&json!([])));
+    let first = room_call(owner, "create", json!({"name":"First"})).await?;
+    let created = room_event(visitor, &directory, "directory_created").await?;
+    assert_eq!(created.pointer("/rooms/0/name"), Some(&json!("First")));
+    assert_eq!(created.pointer("/rooms/0/owned"), Some(&json!(false)));
+    assert!(created.pointer("/rooms/0/cats").is_none());
+    let stopped = room_call(visitor, "watch_directory", json!({"request":null})).await?;
+    assert_eq!(stopped.get("status"), Some(&json!("ok")));
+    let second = room_call(owner, "create", json!({"name":"Second"})).await?;
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(150), visitor.next())
+            .await
+            .is_err()
+    );
+    Ok((first, second))
+}
+
 async fn exercise_rooms(url: &str) -> TestResult<()> {
     let mut owner = connect(url, OWNER).await?;
     let mut visitor = connect(url, OTHER).await?;
-    let first = room_call(&mut owner, "create", json!({"name":"First"})).await?;
-    let second = room_call(&mut owner, "create", json!({"name":"Second"})).await?;
+    let (first, second) = exercise_directory(&mut owner, &mut visitor).await?;
     let first_id = first.pointer("/result/id").ok_or("missing café")?;
     let second_id = second.pointer("/result/id").ok_or("missing café")?;
     let cat = first.pointer("/result/cats/0/id").ok_or("missing cat")?;

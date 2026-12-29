@@ -2,7 +2,7 @@ import '@fontsource/pixelify-sans/700.css';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 
-import { type Room } from './roomData.ts';
+import { type DirectoryEntry } from './directory.ts';
 import { RoomView } from './roomView.tsx';
 import './style.css';
 import { World } from './world.ts';
@@ -15,7 +15,7 @@ function Directory({
   disabled,
 }: {
   readonly world: Readonly<World>;
-  readonly rooms: readonly Room[];
+  readonly rooms: readonly DirectoryEntry[];
   readonly next: string | null;
   readonly active: string | undefined;
   readonly disabled: boolean;

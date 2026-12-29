@@ -31,6 +31,7 @@ pub(crate) struct Connection {
     pub(crate) player: PlayerId,
     pub(crate) id: Uuid,
     pub(crate) rooms: mpsc::Sender<crate::rooms::RoomFeed>,
+    pub(crate) directory: mpsc::Sender<Option<crate::rooms::DirectoryFeed>>,
     subscriptions: mpsc::Sender<Subscription>,
 }
 
@@ -87,10 +88,15 @@ async fn connect(
         };
         let (subscriptions, changes) = mpsc::channel(1);
         let (rooms, room_feeds) = mpsc::channel(1);
+        let (directory, directory_feeds) = mpsc::channel(1);
         let events = stream::select(
             shift_events(changes, player.clone()).map(Event::Shift),
             crate::rooms::events(room_feeds, Arc::clone(&app.cafe), player.clone())
                 .map(Event::Room),
+        );
+        let events = stream::select(
+            events,
+            crate::rooms::directory_events(directory_feeds, player.clone()).map(Event::Directory),
         );
         let context = Connection {
             cafe: app.cafe,
@@ -98,6 +104,7 @@ async fn connect(
             subscriptions,
             id: Uuid::new_v4(),
             rooms,
+            directory,
         };
         firehawk_ws::serve_with_events(socket, &app.routes, &context, events).await;
         context
@@ -113,6 +120,7 @@ async fn connect(
 enum Event {
     Shift(ShiftEvent),
     Room(crate::rooms::RoomEvent),
+    Directory(crate::rooms::DirectoryEvent),
 }
 
 #[derive(Serialize)]

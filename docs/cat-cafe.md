@@ -22,6 +22,8 @@ Use a second browser profile or private window to test with another player. Tabs
 
 ## Data and presence
 
+The directory loads a page of recent cafés and subscribes to new listings while the browser tab is visible. The directory feed carries café listings only.
+
 The server calls Firehawk’s `subscribe` for the active café record. Switching cafés drops the previous feed and removes the old avatar. Each new visit begins at the entrance. A player gets ten seconds to reconnect after a detected disconnect and resume the same visit.
 
 Player positions use unconditional Firehawk upserts with an internal revision and no revision history. Presence is held in the example server process, and only players with an active visit or a reconnect grace period appear on the café floor.

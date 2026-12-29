@@ -1,6 +1,13 @@
 import {
+  type DirectoryEntry,
+  type DirectoryPage,
+  addCafes,
+  mergeDirectory,
+  readDirectory,
+  readDirectoryEntry,
+} from './directory.ts';
+import {
   type Direction,
-  type Room,
   type Visit,
   readPlayers,
   readRoom,
@@ -9,7 +16,7 @@ import { RpcClient, isObject } from './rpc.ts';
 import { RpcError } from './rpcError.ts';
 
 type WorldState = {
-  readonly rooms: readonly Room[];
+  readonly rooms: readonly DirectoryEntry[];
   readonly next: string | null;
   readonly visit: Visit | null;
   readonly connected: boolean;
@@ -34,6 +41,9 @@ export class World {
   private updates: RoomUpdates = {};
   private retry: ReturnType<typeof setTimeout> | undefined;
   private generation = 0;
+  private directoryRequest: string | null = null;
+  private directoryQueue: Promise<void> = Promise.resolve();
+  private directoryBuffer: readonly DirectoryEntry[] | null = null;
 
   readonly snapshot = (): WorldState => this.state;
 
@@ -47,7 +57,9 @@ export class World {
   readonly start = (): (() => void) => {
     const generation = ++this.generation;
     void this.connect(generation);
+    document.addEventListener('visibilitychange', this.syncDirectory);
     return () => {
+      document.removeEventListener('visibilitychange', this.syncDirectory);
       this.generation += 1;
       clearTimeout(this.retry);
       const rpc = this.rpc;
@@ -83,6 +95,7 @@ export class World {
         return;
       }
       this.rpc = rpc;
+      this.directoryRequest = null;
       rpc.onDisconnect(() => {
         if (this.rpc !== rpc) return;
         this.rpc = null;
@@ -91,9 +104,11 @@ export class World {
       rpc.onEvent((event) => {
         if (rpc !== null && this.rpc === rpc) this.onEvent(rpc, event);
       });
-      await this.list(rpc);
       await this.resume(rpc);
-      if (this.rpc === rpc) this.update({ connected: true, error: '' });
+      if (this.rpc === rpc) {
+        this.update({ connected: true, error: '' });
+        this.syncDirectory();
+      }
     } catch {
       if (rpc === null) this.reconnect(generation);
       else rpc.close();
@@ -104,6 +119,13 @@ export class World {
     rpc: Readonly<RpcClient>,
     event: Readonly<Record<string, unknown>>,
   ): void {
+    if (
+      event.event === 'directory_created' ||
+      event.event === 'directory_gap'
+    ) {
+      this.onDirectoryEvent(rpc, event);
+      return;
+    }
     if (event.request !== this.request) return;
     switch (event.event) {
       case 'room_gap':
@@ -124,24 +146,67 @@ export class World {
     }
   }
 
-  private async list(
-    rpc: Readonly<RpcClient>,
-    after: string | null = null,
-  ): Promise<void> {
-    const page = await rpc.call('cafes.list', { after });
-    if (this.rpc !== rpc) return;
-    if (
-      !isObject(page) ||
-      !Array.isArray(page.items) ||
-      !(page.next === null || typeof page.next === 'string')
-    ) {
-      throw new TypeError('Invalid café list');
+  private async list(rpc: Readonly<RpcClient>, after: string): Promise<void> {
+    const page = readDirectory(await rpc.call('cafes.list', { after }));
+    if (this.rpc === rpc) this.update(mergeDirectory(this.state, page, after));
+  }
+
+  private readonly syncDirectory = (): void => {
+    const rpc = this.rpc;
+    if (rpc === null || !this.state.connected) return;
+    this.directoryQueue = this.directoryQueue
+      .then(() => this.syncDirectoryFor(rpc))
+      .catch(() => {
+        if (rpc === this.rpc) rpc.close();
+      });
+  };
+
+  private async syncDirectoryFor(rpc: Readonly<RpcClient>): Promise<void> {
+    if (rpc !== this.rpc) return;
+    const visible = !document.hidden;
+    if (visible !== (this.directoryRequest !== null)) {
+      await this.watchDirectory(rpc, visible ? crypto.randomUUID() : null);
     }
-    const items = page.items.map(readRoom);
+  }
+
+  private async watchDirectory(
+    rpc: Readonly<RpcClient>,
+    request: string | null,
+  ): Promise<void> {
+    this.directoryRequest = request;
+    this.directoryBuffer = request === null ? null : [];
+    const result = await rpc.call('cafes.watch_directory', { request });
+    if (this.rpc !== rpc || request === null) return;
+    const page: DirectoryPage = readDirectory(result);
+    const directory = mergeDirectory(this.state, page, null);
     this.update({
-      rooms: after === null ? items : [...this.state.rooms, ...items],
-      next: page.next,
+      ...directory,
+      rooms: addCafes(directory.rooms, this.directoryBuffer ?? []),
     });
+    this.directoryBuffer = null;
+  }
+
+  private onDirectoryEvent(
+    rpc: Readonly<RpcClient>,
+    event: Readonly<Record<string, unknown>>,
+  ): void {
+    if (
+      this.directoryRequest === null ||
+      event.request !== this.directoryRequest
+    )
+      return;
+    if (event.event === 'directory_gap') {
+      rpc.close();
+      return;
+    }
+    if (!Array.isArray(event.rooms))
+      throw new TypeError('Invalid directory update');
+    const rooms = event.rooms.map(readDirectoryEntry);
+    if (this.directoryBuffer === null) {
+      this.update({ rooms: addCafes(this.state.rooms, rooms) });
+    } else {
+      this.directoryBuffer = addCafes(this.directoryBuffer, rooms);
+    }
   }
 
   private async resume(rpc: Readonly<RpcClient>): Promise<void> {
@@ -204,13 +269,14 @@ export class World {
     this.run((rpc) => this.enter(rpc, id));
 
   readonly more = (): Promise<void> =>
-    this.run((rpc) => this.list(rpc, this.state.next));
+    this.run(async (rpc) => {
+      if (this.state.next !== null) await this.list(rpc, this.state.next);
+    });
 
   readonly create = (name: string): Promise<void> =>
     this.run(async (rpc) => {
       const room = readRoom(await rpc.call('cafes.create', { name }));
       await this.enter(rpc, room.id);
-      await this.list(rpc);
     });
 
   private async withinVisit(
