@@ -1,0 +1,76 @@
+{
+  "name": "Loft with stairs",
+  "image": "room.png",
+  "size": { "width": 1536, "height": 1024 },
+  "floors": {
+    "ground": {
+      "label": "Ground floor",
+      "width": 8,
+      "height": 3,
+      "origin": { "x": 26, "y": 76 },
+      "column": { "x": 8, "y": 0 },
+      "row": { "x": 0, "y": 8 },
+      "depth": 0,
+      "blocked": [
+        { "x": 7, "y": 0 },
+        { "x": 7, "y": 1 }
+      ]
+    },
+    "stairs": {
+      "label": "Stairs",
+      "width": 1,
+      "height": 5,
+      "origin": { "x": 71, "y": 52 },
+      "column": { "x": 0, "y": 0 },
+      "row": { "x": 2.8, "y": 7.4 },
+      "depth": 1000,
+      "blocked": []
+    },
+    "upper": {
+      "label": "Upstairs",
+      "width": 7,
+      "height": 3,
+      "origin": { "x": 20, "y": 38 },
+      "column": { "x": 8.5, "y": 0 },
+      "row": { "x": 0, "y": 5 },
+      "depth": 2000,
+      "blocked": [
+        { "x": 0, "y": 2 },
+        { "x": 1, "y": 2 },
+        { "x": 2, "y": 2 },
+        { "x": 3, "y": 2 },
+        { "x": 4, "y": 2 },
+        { "x": 5, "y": 2 }
+      ]
+    }
+  },
+  "entrance": { "floor": "ground", "x": 3, "y": 0 },
+  "catSpots": [
+    { "floor": "ground", "x": 2, "y": 1 },
+    { "floor": "ground", "x": 5, "y": 2 },
+    { "floor": "upper", "x": 3, "y": 1 }
+  ],
+  "links": [
+    {
+      "from": { "floor": "ground", "x": 7, "y": 2 },
+      "direction": "Up",
+      "to": { "floor": "stairs", "x": 0, "y": 4 }
+    },
+    {
+      "from": { "floor": "stairs", "x": 0, "y": 4 },
+      "direction": "Down",
+      "to": { "floor": "ground", "x": 7, "y": 2 }
+    },
+    {
+      "from": { "floor": "stairs", "x": 0, "y": 0 },
+      "direction": "Up",
+      "to": { "floor": "upper", "x": 6, "y": 2 }
+    },
+    {
+      "from": { "floor": "upper", "x": 6, "y": 2 },
+      "direction": "Down",
+      "to": { "floor": "stairs", "x": 0, "y": 0 }
+    }
+  ],
+  "movementHint": "Walk to the foot of the stairs on the right. Press ↑ to climb and ↓ to descend."
+}

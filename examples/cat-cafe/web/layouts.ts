@@ -1,4 +1,5 @@
 import classic from './rooms/classic/layout.json' with { type: 'json' };
+import loft from './rooms/loft/layout.json' with { type: 'json' };
 
 type Point = {
   readonly x: number;
@@ -10,6 +11,7 @@ export type Tile = Point & {
 };
 
 type Floor = {
+  readonly label?: string;
   readonly origin: Point;
   readonly column: Point;
   readonly row: Point;
@@ -17,13 +19,17 @@ type Floor = {
 };
 
 export type Layout = {
+  readonly name: string;
+  readonly movementHint?: string;
   readonly image: string;
   readonly size: { readonly width: number; readonly height: number };
   readonly floors: Readonly<Record<string, Floor>>;
   readonly catSpots: readonly Tile[];
 };
 
-export const layouts = { classic } satisfies Readonly<Record<string, Layout>>;
+export const layouts = { classic, loft } satisfies Readonly<
+  Record<string, Layout>
+>;
 export type LayoutId = keyof typeof layouts;
 
 export function isLayoutId(value: unknown): value is LayoutId {

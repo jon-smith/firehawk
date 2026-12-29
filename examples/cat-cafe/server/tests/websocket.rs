@@ -226,7 +226,11 @@ async fn shared_cafes_scope_movement_names_and_reconnects() -> TestResult<()> {
     let url = format!("ws://{}/ws", listener.local_addr()?);
     let app = web::app(cafe, ORIGIN.into())?;
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
-    let result = exercise_rooms(&url).await;
+    let result = async {
+        exercise_rooms(&url).await?;
+        exercise_loft(&url).await
+    }
+    .await;
     if result.is_ok() {
         let positions = database.collection::<mongodb::bson::Document>("cafe_positions");
         let visitor = positions
@@ -398,5 +402,62 @@ async fn exercise_rooms(url: &str) -> TestResult<()> {
     visitor.close(None).await?;
     let expired = room_event(&mut owner, &owner_request, "players_updated").await?;
     assert_eq!(players(&expired, "/players")?.len(), 1);
+    Ok(())
+}
+
+async fn exercise_loft(url: &str) -> TestResult<()> {
+    let mut socket = connect(url, OWNER).await?;
+    let created = room_call(
+        &mut socket,
+        "create",
+        json!({"name":"Loft","layout":"loft"}),
+    )
+    .await?;
+    assert_eq!(created.pointer("/result/layout"), Some(&json!("loft")));
+    let cafe = created.pointer("/result/id").ok_or("missing loft")?;
+    let request = uuid::Uuid::new_v4().to_string();
+    let opened = enter(&mut socket, cafe, &request).await?;
+    assert_eq!(
+        opened.pointer("/players/0/tile"),
+        Some(&json!({"floor":"ground","x":3,"y":0}))
+    );
+
+    walk(
+        &mut socket,
+        &request,
+        ["Down", "Down", "Right", "Right", "Right", "Right"],
+    )
+    .await?;
+    walk(&mut socket, &request, ["Up"; 6]).await?;
+    let reopened = enter(&mut socket, cafe, &request).await?;
+    assert_eq!(
+        reopened.pointer("/players/0/tile"),
+        Some(&json!({"floor":"upper","x":6,"y":2}))
+    );
+    assert_eq!(reopened.get("avatar"), opened.get("avatar"));
+
+    walk(&mut socket, &request, ["Down"; 6]).await?;
+    let returned = enter(&mut socket, cafe, &request).await?;
+    assert_eq!(
+        returned.pointer("/players/0/tile"),
+        Some(&json!({"floor":"ground","x":7,"y":2}))
+    );
+    Ok(())
+}
+
+async fn walk<'a>(
+    socket: &mut Socket,
+    request: &str,
+    directions: impl IntoIterator<Item = &'a str>,
+) -> TestResult<()> {
+    for direction in directions {
+        let moved = room_call(
+            socket,
+            "move",
+            json!({"request":request,"direction":direction}),
+        )
+        .await?;
+        assert_eq!(moved.get("status"), Some(&json!("ok")));
+    }
     Ok(())
 }

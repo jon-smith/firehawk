@@ -48,7 +48,8 @@ aside form {
   display: grid;
 }
 button,
-input {
+input,
+select {
   border: 1px solid #ad7b61;
   padding: 0.5rem 0.75rem;
   border-radius: 0.5rem;
@@ -65,7 +66,8 @@ button[aria-disabled='true'] {
   background: #ebd5bf;
   cursor: default;
 }
-input {
+input,
+select {
   color: inherit;
   background: white;
   min-width: 0;
@@ -147,4 +149,8 @@ input {
   main {
     padding: 0.75rem;
   }
+}
+
+.movement-hint {
+  margin: 0.25rem 0 0.75rem;
 }

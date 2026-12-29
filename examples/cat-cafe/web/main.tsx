@@ -3,9 +3,43 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 
 import { type DirectoryEntry } from './directory.ts';
+import { isLayoutId, layouts } from './layouts.ts';
 import { RoomView } from './roomView.tsx';
 import './style.css';
 import { World } from './world.ts';
+
+function CreateCafe({
+  world,
+  disabled,
+}: {
+  readonly world: Readonly<World>;
+  readonly disabled: boolean;
+}) {
+  return (
+    <form
+      action={(form: Readonly<Pick<FormData, 'get'>>) => {
+        const name = form.get('name');
+        const layout = form.get('layout');
+        if (typeof name === 'string' && isLayoutId(layout))
+          void world.create(name, layout);
+      }}
+    >
+      <label htmlFor="cafe-name">Café name</label>
+      <input id="cafe-name" name="name" maxLength={40} required />
+      <label htmlFor="cafe-layout">Layout</label>
+      <select id="cafe-layout" name="layout" defaultValue="classic">
+        {Object.entries(layouts).map(
+          ([id, layout]: readonly [string, { readonly name: string }]) => (
+            <option key={id} value={id}>
+              {layout.name}
+            </option>
+          ),
+        )}
+      </select>
+      <button disabled={disabled}>Create café</button>
+    </form>
+  );
+}
 
 function Directory({
   world,
@@ -23,16 +57,7 @@ function Directory({
   return (
     <aside>
       <h2>Cafés</h2>
-      <form
-        action={(form: Readonly<Pick<FormData, 'get'>>) => {
-          const name = form.get('name');
-          if (typeof name === 'string') void world.create(name);
-        }}
-      >
-        <label htmlFor="cafe-name">Café name</label>
-        <input id="cafe-name" name="name" maxLength={40} required />
-        <button disabled={disabled}>Create café</button>
-      </form>
+      <CreateCafe world={world} disabled={disabled} />
       <ul className="cafes">
         {rooms.map((room) => (
           <li key={room.id}>

@@ -6,6 +6,7 @@ import {
   readDirectory,
   readDirectoryEntry,
 } from './directory.ts';
+import { type LayoutId } from './layouts.ts';
 import {
   type Direction,
   type Visit,
@@ -273,9 +274,9 @@ export class World {
       if (this.state.next !== null) await this.list(rpc, this.state.next);
     });
 
-  readonly create = (name: string): Promise<void> =>
+  readonly create = (name: string, layout: LayoutId): Promise<void> =>
     this.run(async (rpc) => {
-      const room = readRoom(await rpc.call('cafes.create', { name }));
+      const room = readRoom(await rpc.call('cafes.create', { name, layout }));
       await this.enter(rpc, room.id);
     });
 

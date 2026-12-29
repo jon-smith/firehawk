@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 pub enum LayoutId {
     #[default]
     Classic,
+    Loft,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -59,10 +60,12 @@ pub struct Layout {
 }
 
 impl Layout {
-    pub fn classic() -> Result<Self, &'static str> {
-        let layout: Self =
-            serde_json::from_str(include_str!("../../web/rooms/classic/layout.json"))
-                .map_err(|_| "invalid café layout JSON")?;
+    pub fn load(id: LayoutId) -> Result<Self, &'static str> {
+        let source = match id {
+            LayoutId::Classic => include_str!("../../web/rooms/classic/layout.json"),
+            LayoutId::Loft => include_str!("../../web/rooms/loft/layout.json"),
+        };
+        let layout: Self = serde_json::from_str(source).map_err(|_| "invalid café layout JSON")?;
         layout.validate()?;
         Ok(layout)
     }
@@ -139,7 +142,7 @@ mod tests {
     #[test]
     fn classic_layout_uses_the_door_and_blocks_movement_into_furniture() -> Result<(), &'static str>
     {
-        let layout = Layout::classic()?;
+        let layout = Layout::load(LayoutId::Classic)?;
         assert_eq!(
             layout.entrance,
             Tile {

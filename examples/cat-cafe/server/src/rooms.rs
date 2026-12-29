@@ -295,11 +295,14 @@ pub struct World {
     positions: ServiceEngine<Positions, MongoStorage<Positions>, PositionPolicy>,
     presence: Mutex<Presence>,
     classic_layout: Layout,
+    loft_layout: Layout,
 }
 
 impl World {
     pub async fn new(database: &Database) -> Result<Self, MongoError> {
-        let classic_layout = Layout::classic().map_err(MongoError::InvalidConfiguration)?;
+        let classic_layout =
+            Layout::load(LayoutId::Classic).map_err(MongoError::InvalidConfiguration)?;
+        let loft_layout = Layout::load(LayoutId::Loft).map_err(MongoError::InvalidConfiguration)?;
         let publication = Arc::new(PublicationCoordinator::new(
             NonZeroU16::new(64).unwrap_or(NonZeroU16::MIN),
         ));
@@ -311,12 +314,14 @@ impl World {
             positions: ServiceEngine::new(MongoStorage::new(database).await?, PositionPolicy),
             presence: Mutex::default(),
             classic_layout,
+            loft_layout,
         })
     }
 
     const fn layout(&self, id: LayoutId) -> &Layout {
         match id {
             LayoutId::Classic => &self.classic_layout,
+            LayoutId::Loft => &self.loft_layout,
         }
     }
 
@@ -578,6 +583,8 @@ pub fn directory_events(
 #[serde(deny_unknown_fields)]
 struct CreateInput {
     name: String,
+    #[serde(default)]
+    layout: LayoutId,
 }
 
 fn name(value: &str) -> Result<String, RpcError> {
@@ -597,7 +604,7 @@ impl Procedure<Connection> for Create {
     async fn call(context: &Connection, input: CreateInput) -> Result<RoomView, RpcError> {
         let world = &context.cafe.world;
         let cats = world
-            .layout(LayoutId::default())
+            .layout(input.layout)
             .cat_spots
             .iter()
             .map(|_| {
@@ -621,7 +628,7 @@ impl Procedure<Connection> for Create {
             .create(RoomCreate {
                 name: name(&input.name)?,
                 owner: context.player.clone(),
-                layout: Some(LayoutId::default()),
+                layout: Some(input.layout),
                 cats,
             })
             .await?;

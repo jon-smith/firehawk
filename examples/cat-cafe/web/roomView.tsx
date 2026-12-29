@@ -180,6 +180,21 @@ function Controls({
   );
 }
 
+function FloorStatus({ visit }: { readonly visit: Visit }) {
+  const layout: Layout = layouts[visit.room.layout];
+  const player = visit.players.find((avatar) => avatar.id === visit.avatar);
+  const floor =
+    player === undefined ? undefined : layout.floors[player.tile.floor]?.label;
+  return (
+    <>
+      {floor !== undefined && <output>{floor}</output>}
+      {layout.movementHint !== undefined && (
+        <p className="movement-hint">{layout.movementHint}</p>
+      )}
+    </>
+  );
+}
+
 export function RoomView({
   visit,
   disabled,
@@ -196,6 +211,7 @@ export function RoomView({
       <h2>{visit.room.name}</h2>
       <Floor visit={visit} />
       <Controls disabled={disabled} move={move} />
+      <FloorStatus visit={visit} />
       <h3>Cats</h3>
       <ul className="cats">
         {visit.room.cats.map((cat) => (

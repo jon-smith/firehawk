@@ -1,6 +1,6 @@
 # Cat Café
 
-Create a café, name its randomly assigned cats, and visit other cafés. Move with the arrow buttons or focus a movement button and use your arrow keys. Everyone in a café sees the other visitors move and receives live cat name updates. Only a café’s creator can name its cats.
+Create a café with the classic or loft layout, name its randomly assigned cats, and visit other cafés. In the loft, walk to the foot of the staircase on the right, then press ↑ to climb and ↓ to descend. Move with the arrow buttons or focus a movement button and use your arrow keys. Everyone in a café sees the other visitors move and receives live cat name updates. Only a café’s creator can name its cats.
 
 ## Run locally
 
@@ -35,7 +35,7 @@ FIREHAWK_MONGODB_URI='mongodb://127.0.0.1:27017/?directConnection=true' cargo te
 
 ## Room layouts
 
-Each café stores a layout ID. The current artwork and [layout file](../examples/cat-cafe/web/rooms/classic/layout.json) live together. Café records created before layout IDs use the classic room. Rebuild and restart the Rust server after editing a layout so movement uses the same data as the browser.
+Each café stores a layout ID. The [classic layout](../examples/cat-cafe/web/rooms/classic/layout.json) and [loft layout](../examples/cat-cafe/web/rooms/loft/layout.json) each live beside their artwork. Café records created before layout IDs use the classic room. Rebuild and restart the Rust server after editing a layout so movement uses the same data as the browser.
 
 - Set `image` and `size` to match the artwork. Each floor’s `origin`, `column`, and `row` place sprite feet using percentages of that image. `depth` controls the drawing order between floors.
 - Set each floor’s grid dimensions and blocked tiles. The server accepts movement only to walkable tiles.
