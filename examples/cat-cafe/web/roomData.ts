@@ -75,3 +75,15 @@ export function readPlayers(value: unknown): readonly Avatar[] {
     };
   });
 }
+
+export function readVisit(value: unknown, request: string): Visit {
+  if (!isObject(value) || typeof value.avatar !== 'string') {
+    throw new TypeError('Invalid café snapshot');
+  }
+  return {
+    room: readRoom(value.room),
+    players: readPlayers(value.players),
+    avatar: value.avatar,
+    request,
+  };
+}

@@ -1,6 +1,5 @@
 import {
   type DirectoryEntry,
-  type DirectoryPage,
   addCafes,
   mergeDirectory,
   readDirectory,
@@ -12,8 +11,9 @@ import {
   type Visit,
   readPlayers,
   readRoom,
+  readVisit,
 } from './roomData.ts';
-import { RpcClient, isObject } from './rpc.ts';
+import { RpcClient } from './rpc.ts';
 import { RpcError } from './rpcError.ts';
 
 type WorldState = {
@@ -39,6 +39,7 @@ export class World {
   private readonly listeners = new Set<() => void>();
   private rpc: RpcClient | null = null;
   private request: string | undefined;
+  private working = false;
   private updates: RoomUpdates = {};
   private retry: ReturnType<typeof setTimeout> | undefined;
   private generation = 0;
@@ -178,7 +179,7 @@ export class World {
     this.directoryBuffer = request === null ? null : [];
     const result = await rpc.call('cafes.watch_directory', { request });
     if (this.rpc !== rpc || request === null) return;
-    const page: DirectoryPage = readDirectory(result);
+    const page = readDirectory(result);
     const directory = mergeDirectory(this.state, page, null);
     this.update({
       ...directory,
@@ -232,18 +233,9 @@ export class World {
     try {
       const snapshot = await rpc.call('cafes.subscribe', { cafe, request });
       if (this.rpc !== rpc || this.request !== request) return;
-      if (!isObject(snapshot) || typeof snapshot.avatar !== 'string') {
-        throw new TypeError('Invalid café snapshot');
-      }
+      const visit = readVisit(snapshot, request);
       sessionStorage.setItem('cat-cafe-room', cafe);
-      this.update({
-        visit: {
-          room: this.updates.room ?? readRoom(snapshot.room),
-          players: this.updates.players ?? readPlayers(snapshot.players),
-          avatar: snapshot.avatar,
-          request,
-        },
-      });
+      this.update({ visit: { ...visit, ...this.updates } });
     } catch (failure) {
       if (this.rpc === rpc) this.request = previous;
       throw failure;
@@ -252,17 +244,21 @@ export class World {
 
   private async run(
     operation: (rpc: Readonly<RpcClient>) => Promise<unknown>,
+    showBusy = true,
   ): Promise<void> {
     const rpc = this.rpc;
-    if (rpc === null || this.state.busy || !this.state.connected) return;
-    this.update({ busy: true, error: '' });
+    if (rpc === null || this.working || !this.state.connected) return;
+    this.working = true;
+    if (showBusy || this.state.error !== '')
+      this.update({ busy: showBusy, error: '' });
     try {
       await operation(rpc);
     } catch {
       if (this.rpc === rpc)
         this.update({ error: 'That action failed. Try again.' });
     } finally {
-      this.update({ busy: false });
+      this.working = false;
+      if (showBusy) this.update({ busy: false });
     }
   }
 
@@ -283,16 +279,18 @@ export class World {
   private async withinVisit(
     route: string,
     input: Readonly<Record<string, unknown>>,
+    showBusy = true,
   ): Promise<void> {
     const visit = this.state.visit;
     if (visit !== null)
-      await this.run((rpc) =>
-        rpc.call(route, { ...input, request: visit.request }),
+      await this.run(
+        (rpc) => rpc.call(route, { ...input, request: visit.request }),
+        showBusy,
       );
   }
 
   readonly move = (direction: Direction): Promise<void> =>
-    this.withinVisit('cafes.move', { direction });
+    this.withinVisit('cafes.move', { direction }, false);
 
   readonly rename = (cat: string, name: string): Promise<void> =>
     this.withinVisit('cafes.rename', { cat, name });
