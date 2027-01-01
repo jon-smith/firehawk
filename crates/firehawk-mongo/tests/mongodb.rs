@@ -318,7 +318,11 @@ async fn revision_exhaustion_cannot_modify_or_wrap_a_record() -> Result<()> {
 impl MongoSchema for Cats {
     const COLLECTION: &'static str = "cats";
 
-    fn query(filter: CafeFilter, order: CatOrder, after: Option<CatId>) -> MongoQuery {
+    fn query(
+        filter: CafeFilter,
+        order: CatOrder,
+        after: Option<CatId>,
+    ) -> std::result::Result<MongoQuery, MongoError> {
         let mut filter = doc! { "data.cafe_id": filter.0.as_str() };
         if let Some(after) = after {
             filter.insert("_id", doc! { "$gt": after.0.as_str() });
@@ -326,7 +330,7 @@ impl MongoSchema for Cats {
         let sort = match order {
             CatOrder::Id => doc! { "_id": 1 },
         };
-        MongoQuery { filter, sort }
+        Ok(MongoQuery { filter, sort })
     }
 
     fn cursor(record: &ServiceRecord<Self>) -> CatId {
@@ -879,3 +883,203 @@ async fn malformed_stored_values_cannot_bypass_restricted_types() -> Result<()> 
 }
 
 mod regression;
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, firehawk::Schema)]
+#[firehawk(name = "generated_cats", id = NonEmptyString, serde, subscriptions, channel = [cafe, room])]
+struct GeneratedCat {
+    #[firehawk(immutable, channel)]
+    cafe: NonEmptyString,
+    #[firehawk(immutable)]
+    room: NonEmptyString,
+    #[firehawk(project)]
+    name: NonEmptyString,
+    #[firehawk(project)]
+    note: Option<NonEmptyString>,
+}
+
+#[tokio::test]
+#[ignore = "requires FIREHAWK_MONGODB_URI pointing to an isolated MongoDB instance"]
+async fn derived_schema_maps_crud_and_compound_channel_queries() -> Result<()> {
+    type GeneratedCats = firehawk::SchemaService<GeneratedCat>;
+    let database = database().await?;
+    let engine =
+        ServiceEngine::<GeneratedCats, _, _>::new(MongoStorage::new(&database).await?, AllowAll);
+    let request = engine.with_context(&());
+    let cafe = NonEmptyString::new("cafe")?;
+    let room = NonEmptyString::new("room")?;
+    let created = request
+        .create(GeneratedCatCreate {
+            cafe: cafe.clone(),
+            room: room.clone(),
+            name: NonEmptyString::new("Mochi")?,
+            note: Some(NonEmptyString::new("nap")?),
+        })
+        .await?;
+    request
+        .create(GeneratedCatCreate {
+            cafe: cafe.clone(),
+            room: NonEmptyString::new("other")?,
+            name: NonEmptyString::new("Nori")?,
+            note: None,
+        })
+        .await?;
+    let updated = request
+        .update(
+            WriteTarget::at_record(&created),
+            GeneratedCatUpdate {
+                name: NonEmptyString::new("Miso")?,
+                note: Some(NonEmptyString::new("snack")?),
+            },
+        )
+        .await?;
+    let cleared = request
+        .patch(
+            WriteTarget::at_record(&updated),
+            GeneratedCatPatch {
+                note: Patch::Set(None),
+                ..GeneratedCatPatch::default()
+            },
+        )
+        .await?;
+    assert_eq!(cleared.data.name.as_str(), "Miso");
+    assert_eq!(cleared.data.note, None);
+    assert_eq!(cleared.data.cafe, cafe);
+    assert_eq!(cleared.data.room, room);
+    let page = request
+        .find(Query {
+            filter: GeneratedCatFilter {
+                cafe: Some(cafe),
+                room: Some(room),
+            },
+            order: (),
+            limit: NonZeroUsize::MIN,
+            after: None,
+        })
+        .await?;
+    assert_eq!(page.items, vec![cleared.clone()]);
+    assert_eq!(page.next, None);
+    assert_eq!(request.get(&created.id).await?, cleared);
+    database.drop().await?;
+    Ok(())
+}
+
+#[cfg(feature = "subscriptions")]
+mod subscription;
+
+#[cfg(feature = "subscriptions")]
+mod routing;
+
+#[derive(Clone, Serialize, Deserialize)]
+struct UpsertRecord {
+    value: String,
+}
+
+struct HistoryRecords;
+
+impl Service for HistoryRecords {
+    type Id = String;
+    type Data = UpsertRecord;
+    type Create = ();
+    type Update = ();
+    type Patch = ();
+    type Filter = std::convert::Infallible;
+    type Order = ();
+    type Cursor = String;
+}
+
+impl MongoSchema for HistoryRecords {
+    const COLLECTION: &'static str = "upsert_history";
+
+    fn query(
+        filter: Self::Filter,
+        (): (),
+        _: Option<String>,
+    ) -> std::result::Result<MongoQuery, MongoError> {
+        match filter {}
+    }
+
+    fn cursor(record: &ServiceRecord<Self>) -> String {
+        record.id.clone()
+    }
+}
+
+impl firehawk::UpsertService for HistoryRecords {
+    type Upsert = UpsertRecord;
+
+    const REVISION_HISTORY: firehawk::RevisionHistory = firehawk::RevisionHistory::Retained;
+}
+
+impl firehawk_mongo::MongoUpsertSchema for HistoryRecords {
+    fn upsert_data(input: UpsertRecord) -> UpsertRecord {
+        input
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires FIREHAWK_MONGODB_URI pointing to an isolated MongoDB instance"]
+async fn upsert_conditions_and_history_are_atomic() -> Result<()> {
+    use firehawk::{UpsertCondition, UpsertStorage};
+
+    let database = database().await?;
+    let storage = MongoStorage::<HistoryRecords>::new(&database).await?;
+    let id = "position".to_owned();
+    let input = |value: &str| UpsertRecord {
+        value: value.to_owned(),
+    };
+    let expected = UpsertCondition::AtRevision(Revision::INITIAL);
+    assert!(matches!(
+        storage.upsert(id.clone(), expected, input("missing")).await,
+        Err(Error::Conflict { .. })
+    ));
+    let created = storage
+        .upsert(id.clone(), UpsertCondition::OnlyIfAbsent, input("initial"))
+        .await?;
+    assert_eq!(created.metadata.revision, Revision::INITIAL);
+    assert!(matches!(
+        storage
+            .upsert(
+                id.clone(),
+                UpsertCondition::OnlyIfAbsent,
+                input("duplicate")
+            )
+            .await,
+        Err(Error::AlreadyExists)
+    ));
+    let (first, second) = tokio::join!(
+        storage.upsert(id.clone(), expected, input("first")),
+        storage.upsert(id.clone(), expected, input("second")),
+    );
+    let ((Ok(latest), Err(Error::Conflict { .. })) | (Err(Error::Conflict { .. }), Ok(latest))) =
+        (first, second)
+    else {
+        return Err("expected one conditional winner".into());
+    };
+    let final_record = storage
+        .upsert(id.clone(), UpsertCondition::Unconditional, input("final"))
+        .await?;
+    assert_eq!(final_record.metadata.revision.get(), 3);
+    assert_eq!(
+        final_record.metadata.incarnation,
+        created.metadata.incarnation
+    );
+    let stored = database
+        .collection::<Document>("upsert_history")
+        .find_one(doc! {"_id":id})
+        .await?
+        .ok_or("missing record")?;
+    assert_eq!(stored.get_document("data")?.get_str("value")?, "final");
+    let history = stored.get_array("_history")?;
+    let values = history
+        .iter()
+        .map(|entry| {
+            Ok(entry
+                .as_document()
+                .ok_or("invalid history")?
+                .get_document("data")?
+                .get_str("value")?)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    assert_eq!(values, ["initial", latest.data.value.as_str()]);
+    database.drop().await?;
+    Ok(())
+}

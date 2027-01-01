@@ -1,4 +1,4 @@
-use firehawk::{Error, Mutation, ServiceReceipt, WriteReceipt, WriteTarget};
+use firehawk::{Error, Mutation, WriteTarget};
 use mongodb::{
     Namespace,
     options::{DeleteOneModel, InsertOneModel, UpdateOneModel, WriteModel},
@@ -23,8 +23,27 @@ pub struct WriteSpec<Id> {
 }
 
 pub type PreparedWrite<Id> = (WriteSpec<Id>, WriteModel);
+pub type PreparationError = (usize, Error<MongoError>);
 
-pub fn prepare<S>(
+pub fn prepare_batch<S>(
+    namespace: &Namespace,
+    mutations: Vec<Mutation<S>>,
+) -> Result<Vec<PreparedWrite<S::Id>>, PreparationError>
+where
+    S: MongoWriteSchema,
+    S::Id: Serialize + DeserializeOwned,
+    S::Data: Serialize,
+{
+    mutations
+        .into_iter()
+        .enumerate()
+        .map(|(index, operation)| {
+            prepare::<S>(namespace.clone(), operation).map_err(|error| (index, error))
+        })
+        .collect()
+}
+
+fn prepare<S>(
     namespace: Namespace,
     operation: Mutation<S>,
 ) -> Result<PreparedWrite<S::Id>, Error<MongoError>>
@@ -36,9 +55,8 @@ where
     match operation {
         Mutation::Create(input) => {
             let (record, document) = prepare_create::<S>(input)?;
-            let receipt: ServiceReceipt<S> = WriteReceipt::from(record);
             let spec = WriteSpec {
-                target: receipt.id.into(),
+                target: record.id.into(),
                 kind: WriteKind::Insert,
             };
             let model = InsertOneModel::builder()

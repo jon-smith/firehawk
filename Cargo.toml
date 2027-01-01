@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/firehawk", "crates/firehawk-mongo"]
+members = ["crates/firehawk", "crates/firehawk-derive", "crates/firehawk-mongo"]
 resolver = "3"
 
 [workspace.package]

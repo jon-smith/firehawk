@@ -92,25 +92,15 @@ where
         if count == 0 {
             return Ok(Vec::new());
         }
-        let prepared: Vec<_> = mutations
-            .into_iter()
-            .map(|operation| plan::prepare::<S>(self.collection.namespace(), operation))
-            .collect::<Result<_, _>>()
-            .map_err(|error| BatchError::Interrupted {
+        let prepared = plan::prepare_batch::<S>(&self.collection.namespace(), mutations).map_err(
+            |(_, error)| BatchError::Interrupted {
                 error,
                 outcomes: (0..count).map(|_| BatchOutcome::NotAttempted).collect(),
-            })?;
+            },
+        )?;
         let (specs, models): (Vec<_>, Vec<_>) = prepared.into_iter().unzip();
-        let report = BulkReport::from_result(
-            self.collection
-                .client()
-                .bulk_write(models)
-                .ordered(false)
-                .write_concern(self.collection.write_concern().cloned().unwrap_or_default())
-                .verbose_results()
-                .await,
-        );
-        let outcomes = self.resolve_writes(specs, &report, None).await;
+        let report = self.execute_bulk(models).await;
+        let outcomes = self.resolve_writes(&specs, &report, None).await;
         if !report.interrupted()
             && outcomes.iter().all(|outcome| {
                 matches!(
@@ -133,5 +123,19 @@ where
                 outcomes,
             })
         }
+    }
+    pub(crate) async fn execute_bulk(
+        &self,
+        models: Vec<mongodb::options::WriteModel>,
+    ) -> BulkReport {
+        BulkReport::from_result(
+            self.collection
+                .client()
+                .bulk_write(models)
+                .ordered(false)
+                .write_concern(self.collection.write_concern().cloned().unwrap_or_default())
+                .verbose_results()
+                .await,
+        )
     }
 }

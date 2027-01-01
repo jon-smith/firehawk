@@ -21,6 +21,26 @@ struct StoredMetadata {
     revision: Revision,
 }
 
+impl From<StoredMetadata> for Metadata {
+    fn from(stored: StoredMetadata) -> Self {
+        Self {
+            incarnation: stored.incarnation,
+            created_at: stored.created_at.to_system_time(),
+            updated_at: stored.updated_at.to_system_time(),
+            revision: stored.revision,
+        }
+    }
+}
+
+pub fn decode_metadata(document: &Document) -> Result<Metadata, Error<MongoError>> {
+    let metadata = document
+        .get_document("_meta")
+        .map_err(|_| Error::Storage(MongoError::InvalidRecord("missing metadata")))?;
+    bson::from_document::<StoredMetadata>(metadata.clone())
+        .map(Metadata::from)
+        .map_err(|error| Error::Storage(MongoError::from(error)))
+}
+
 pub fn decode<Id: DeserializeOwned, Data: DeserializeOwned>(
     document: Document,
 ) -> Result<Record<Id, Data>, Error<MongoError>> {
@@ -29,12 +49,7 @@ pub fn decode<Id: DeserializeOwned, Data: DeserializeOwned>(
     Ok(Record {
         id: stored.id,
         data: stored.data,
-        metadata: Metadata {
-            incarnation: stored.metadata.incarnation,
-            created_at: stored.metadata.created_at.to_system_time(),
-            updated_at: stored.metadata.updated_at.to_system_time(),
-            revision: stored.metadata.revision,
-        },
+        metadata: stored.metadata.into(),
     })
 }
 

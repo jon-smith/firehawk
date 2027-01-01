@@ -13,7 +13,7 @@ Firehawk is in early design. The initial deployment target is a single server pr
 
 The Cargo workspace contains the typed service core in `crates/firehawk`: validated CRUD and bulk operations, paginated queries, domain errors, and separate read/write storage capabilities. Bulk inputs are validated before storage is called; successful validation does not make batch writes atomic. Interrupted batches preserve known outcomes and distinguish unknown results from unattempted items.
 
-Services currently define their schema types by hand. The `firehawk-mongo` adapter supports indexed reads, cursor pagination, generated UUIDv7 string IDs, single-record CRUD, and native bulk mutations. Single writes return records; bulk writes return per-item `WriteReceipt` IDs or errors. Independent batches are unordered and preserve response order. Input-only write policies require no record pre-read; unmatched updates may use a batched revision-only lookup for error classification.
+Services can derive structural inputs and metadata or define specialised contracts by hand. The `firehawk-mongo` adapter supports indexed reads, cursor pagination, generated UUIDv7 string IDs, single-record CRUD, and native bulk mutations. Single writes return records; bulk writes return per-item `WriteReceipt` IDs or errors. Independent batches are unordered and preserve response order. Input-only write policies require no record pre-read; unmatched updates may use a batched revision-only lookup for error classification.
 
 `request.atomic(...)` commits an ordered mix of mutations within one service using a MongoDB transaction. Atomic execution requires a replica set or sharded cluster and never falls back to independent writes. `AtomicError::Aborted` confirms rollback; `CommitUnknown` retains candidate receipts without claiming a commit. Unknown independent write outcomes also retain recovery receipts. Neither path automatically replays a failed batch.
 
@@ -25,9 +25,35 @@ Every `ServiceEngine` requires a `Policy`. Use `engine.with_context(&identity)` 
 
 Write hooks opt into `StateRequirement::Existing` to inspect current records. The engine batches those reads, applies read policies, and guards writes with the observed revision and immutable incarnation token. Concurrent changes, including deletion and ID reuse, cause conflicts without retries. State-dependent atomic batches require distinct mutation targets; checks run before the transaction and protect those records, rather than cross-record invariants. Hooks should avoid irreversible effects because persistence may still fail.
 
-Stored records now require `_meta.incarnation`; earlier development data needs backfilling. Field projections and subscription permissions belong to the API and subscription phases.
+Stored records require `_meta.incarnation`. Earlier development data needs backfilling.
 
-The cat café service tests in `crates/firehawk/tests/service.rs` demonstrate engine usage with an in-memory adapter. Rustup installs the pinned toolchain, Clippy, and rustfmt automatically.
+## Derived services
+
+```rust
+use firehawk::{NonEmptyString, Schema, SchemaService};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Serialize, Deserialize, Schema)]
+#[firehawk(name = "cats", id = NonEmptyString, serde)]
+struct Cat {
+    #[firehawk(immutable, channel)]
+    cafe: NonEmptyString,
+    name: NonEmptyString,
+    note: Option<String>,
+}
+
+type Cats = SchemaService<Cat>;
+```
+
+The derive generates `CatCreate`, `CatUpdate`, `CatPatch` and `CatFilter`. Immutable fields appear only in create inputs and declared filters. `create_with = function` supplies server-initialised fields; `channel = [field_a, field_b]` on the struct declares a compound immutable channel. The MongoDB adapter maps generated inputs and indexes; custom services can reuse these mappings. Generated serde inputs require the `serde` feature and reject unknown fields.
+
+Use `request.modify(target, transform)` for a guarded server-side transformation, or declare an `UpdateMethod` and invoke `request.call::<Method>(input)`. Methods require a `MethodPolicy` opt-in, authorised reads and ordinary update checks. Rejected transformations do not write. Successful ones read once and write against the observed record.
+
+With the `subscriptions` feature, services can authorise typed channels and field projections. A subscription returns a snapshot and a feed from the same publication boundary.
+
+Services that opt into upserts can write unconditionally, require an expected revision, or insert only when absent. Revisions are always stored. The service controls whether upserts retain superseded revisions.
+
+The core service tests exercise an in-memory adapter. Rustup installs the pinned toolchain, Clippy, and rustfmt automatically.
 
 ```sh
 cargo build --workspace --all-targets --all-features --locked

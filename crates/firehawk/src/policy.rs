@@ -138,3 +138,14 @@ pub trait Policy<S: Service>: Send + Sync {
         async { Err(PolicyError::Forbidden) }
     }
 }
+
+/// Authorizes both insertion and replacement for an upsert request.
+pub trait UpsertPolicy<S: crate::UpsertService>: Policy<S> {
+    fn before_upsert(
+        &self,
+        context: &Self::Context,
+        id: &S::Id,
+        condition: crate::UpsertCondition,
+        input: &S::Upsert,
+    ) -> impl Future<Output = Result<(), PolicyError>> + Send;
+}

@@ -28,11 +28,11 @@ impl Service for TaggedCats {
 impl MongoSchema for TaggedCats {
     const COLLECTION: &'static str = "tagged_cats";
 
-    fn query((): (), (): (), _: Option<TaggedId>) -> MongoQuery {
-        MongoQuery {
+    fn query((): (), (): (), _: Option<TaggedId>) -> std::result::Result<MongoQuery, MongoError> {
+        Ok(MongoQuery {
             filter: doc! {},
             sort: doc! { "_id": 1 },
-        }
+        })
     }
 
     fn cursor(record: &ServiceRecord<Self>) -> TaggedId {

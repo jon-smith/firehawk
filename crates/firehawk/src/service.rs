@@ -1,7 +1,8 @@
 use std::{future::Future, num::NonZeroUsize};
 
 use crate::{
-    AtomicResult, BatchResult, Error, Mutation, Record, ValidationError, WriteReceipt, WriteTarget,
+    AtomicResult, BatchResult, Error, Mutation, Record, Revision, SchemaMetadata, ValidationError,
+    WriteReceipt, WriteTarget,
 };
 
 pub type ServiceRecord<S> = Record<<S as Service>::Id, <S as Service>::Data>;
@@ -10,7 +11,7 @@ pub type ServiceQuery<S> =
 pub type ServicePage<S> = Page<ServiceRecord<S>, <S as Service>::Cursor>;
 pub type ServiceReceipt<S> = WriteReceipt<<S as Service>::Id>;
 
-/// Hand-written schema contract, later implementable by derive macros. Use domain ID types;
+/// Service contract, hand-written or backed by a derived schema. Use domain ID types;
 /// create/update/patch inputs exclude framework metadata and immutable fields as appropriate.
 pub trait Service: Send + Sync {
     type Id: Send + Sync;
@@ -21,6 +22,11 @@ pub trait Service: Send + Sync {
     type Filter: Send;
     type Order: Send;
     type Cursor: Send;
+
+    #[must_use]
+    fn schema_metadata() -> Option<SchemaMetadata> {
+        None
+    }
 
     fn validate_create(_input: &Self::Create) -> Result<(), ValidationError> {
         Ok(())
@@ -140,4 +146,40 @@ pub trait AtomicStorage<S: Service>: Storage<S> {
         &self,
         mutations: Vec<Mutation<S>>,
     ) -> impl Future<Output = AtomicResult<ServiceReceipt<S>, Self::Error>> + Send;
+}
+
+/// Controls retention of superseded records written by the upsert API.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum RevisionHistory {
+    #[default]
+    Disabled,
+    Retained,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum UpsertCondition {
+    #[default]
+    Unconditional,
+    AtRevision(Revision),
+    OnlyIfAbsent,
+}
+
+/// Opt-in full-document upserts with caller-supplied IDs.
+pub trait UpsertService: Service {
+    type Upsert: Send + Sync;
+
+    const REVISION_HISTORY: RevisionHistory = RevisionHistory::Disabled;
+
+    fn validate_upsert(_id: &Self::Id, _input: &Self::Upsert) -> Result<(), ValidationError> {
+        Ok(())
+    }
+}
+
+pub trait UpsertStorage<S: UpsertService>: Storage<S> {
+    fn upsert(
+        &self,
+        id: S::Id,
+        condition: UpsertCondition,
+        input: S::Upsert,
+    ) -> impl Future<Output = Result<ServiceRecord<S>, Error<Self::Error>>> + Send;
 }

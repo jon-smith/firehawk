@@ -586,3 +586,167 @@ fn state_reads_authorise_records_before_exposing_conditions_or_partial_errors() 
     assert_eq!(storage.writes.load(Ordering::Relaxed), 2);
     assert_eq!(storage.batches.load(Ordering::Relaxed), 0);
 }
+
+struct Rename;
+
+struct RenameInput {
+    target: WriteTarget<CatId>,
+    name: NonEmptyString,
+}
+
+impl firehawk::UpdateMethod<Cats> for Rename {
+    const NAME: &'static str = "rename";
+    type Input = RenameInput;
+    type Rejection = ();
+
+    fn target(input: &RenameInput) -> WriteTarget<CatId> {
+        input.target.clone()
+    }
+
+    fn transform(
+        input: RenameInput,
+        record: &ServiceRecord<Cats>,
+    ) -> std::result::Result<NonEmptyString, ()> {
+        if input.name == record.data.name {
+            Err(())
+        } else {
+            Ok(input.name)
+        }
+    }
+}
+
+impl firehawk::MethodPolicy<Cats, Rename> for AllowAll {}
+
+impl firehawk::MethodPolicy<Cats, Rename> for CafePolicy {
+    fn before_method(
+        &self,
+        identity: &Identity,
+        _input: &RenameInput,
+    ) -> impl Future<Output = PolicyResult> + Send {
+        immediate(identity.cafe().map(|_| ()))
+    }
+}
+
+#[test]
+fn custom_methods_require_permission_and_use_one_authorised_read_and_guarded_write() {
+    use firehawk::{ModifyOutcome, UpdateMethod};
+
+    let storage = Memory::default();
+    let seed = ServiceEngine::<Cats, _, _>::new(storage.clone(), AllowAll);
+    let record = ready(seed.with_context(&()).create(cat(1, "Mochi"))).expect("create");
+    let target = WriteTarget::at_record(&record);
+    assert!(matches!(
+        ready(seed.with_context(&()).call::<Rename>(RenameInput {
+            target: target.clone(),
+            name: name("Miso")
+        })),
+        Err(Error::Forbidden)
+    ));
+    assert_eq!(storage.reads.load(Ordering::Relaxed), 0);
+    assert_eq!(Rename::metadata().name, "rename");
+
+    let engine = ServiceEngine::<Cats, _, _>::new(storage.clone(), CafePolicy::default());
+    let identity = Identity::Staff { cafe_id: 7 };
+    let request = engine.with_context(&identity);
+    let no_change = ready(request.call::<Rename>(RenameInput {
+        target: target.clone(),
+        name: name("Mochi"),
+    }))
+    .expect("rejection");
+    assert!(
+        matches!(no_change, ModifyOutcome::Rejected { record: ref unchanged, reason: () } if *unchanged == record)
+    );
+    assert_eq!(storage.reads.load(Ordering::Relaxed), 1);
+    assert_eq!(storage.writes.load(Ordering::Relaxed), 1);
+
+    let changed = ready(request.call::<Rename>(RenameInput {
+        target: target.clone(),
+        name: name("Miso"),
+    }))
+    .expect("rename");
+    assert!(
+        matches!(changed, ModifyOutcome::Updated(ref current) if current.data.name == name("Miso") && current.metadata.revision.get() == 2)
+    );
+    assert_eq!(storage.reads.load(Ordering::Relaxed), 2);
+    assert_eq!(storage.writes.load(Ordering::Relaxed), 2);
+    assert!(matches!(
+        ready(request.call::<Rename>(RenameInput {
+            target: target.clone(),
+            name: name("Miso")
+        })),
+        Err(Error::Conflict {
+            expected: Revision::INITIAL
+        })
+    ));
+    let intruder = Identity::Staff { cafe_id: 8 };
+    assert!(matches!(
+        ready(engine.with_context(&intruder).call::<Rename>(RenameInput {
+            target,
+            name: name("Nori")
+        })),
+        Err(Error::Forbidden)
+    ));
+    assert_eq!(storage.writes.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn modify_guards_the_transformed_snapshot_even_when_id_is_reused() {
+    let storage = Memory::default();
+    let engine = ServiceEngine::<Cats, _, _>::new(storage.clone(), CafePolicy::default());
+    let identity = Identity::Staff { cafe_id: 7 };
+    let request = engine.with_context(&identity);
+    let original = ready(request.create(cat(1, "Mochi"))).expect("create");
+    let result = ready(request.modify(WriteTarget::at_record(&original), |record| {
+        let mut records = storage.records().expect("lock");
+        remove_record(&mut records, &WriteTarget::at_record(record)).expect("remove");
+        insert_record(&mut records, cat(1, "Replacement")).expect("recreate");
+        Ok::<_, ()>(name("Modified"))
+    }));
+    assert!(matches!(
+        result,
+        Err(Error::Conflict {
+            expected: Revision::INITIAL
+        })
+    ));
+    assert_eq!(storage.reads.load(Ordering::Relaxed), 1);
+    let replacement = ready(request.get(&original.id)).expect("replacement");
+    assert_eq!(replacement.data.name, name("Replacement"));
+    assert_eq!(replacement.metadata.revision, original.metadata.revision);
+    assert_ne!(
+        replacement.metadata.incarnation,
+        original.metadata.incarnation
+    );
+}
+
+struct ReadOnly;
+
+impl Policy<Cats> for ReadOnly {
+    type Context = ();
+    fn before_get(&self, (): &(), _: &[&CatId]) -> impl Future<Output = PolicyResult> + Send {
+        immediate(Ok(()))
+    }
+}
+
+impl firehawk::MethodPolicy<Cats, Rename> for ReadOnly {
+    fn before_method(&self, (): &(), _: &RenameInput) -> impl Future<Output = PolicyResult> + Send {
+        immediate(Ok(()))
+    }
+}
+
+#[test]
+fn custom_method_permission_does_not_bypass_update_policy() {
+    let storage = Memory::default();
+    let seed = ServiceEngine::<Cats, _, _>::new(storage.clone(), AllowAll);
+    let record = ready(seed.with_context(&()).create(cat(1, "Mochi"))).expect("create");
+    let engine = ServiceEngine::<Cats, _, _>::new(storage.clone(), ReadOnly);
+    let request = engine.with_context(&());
+    assert!(matches!(
+        ready(request.call::<Rename>(RenameInput {
+            target: WriteTarget::at_record(&record),
+            name: name("Miso")
+        })),
+        Err(Error::Forbidden)
+    ));
+    assert_eq!(storage.reads.load(Ordering::Relaxed), 1);
+    assert_eq!(storage.writes.load(Ordering::Relaxed), 1);
+}
