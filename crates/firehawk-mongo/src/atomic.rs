@@ -28,32 +28,15 @@ where
         if mutations.is_empty() {
             return Ok(Vec::new());
         }
-        let prepared: Vec<_> = mutations
-            .into_iter()
-            .enumerate()
-            .map(|(index, operation)| {
-                plan::prepare::<S>(self.collection.namespace(), operation).map_err(|error| {
-                    AtomicError::Aborted {
-                        index: Some(index),
-                        error,
-                    }
-                })
-            })
-            .collect::<Result<_, _>>()?;
+        let prepared = plan::prepare_batch::<S>(&self.collection.namespace(), mutations).map_err(
+            |(index, error)| AtomicError::Aborted {
+                index: Some(index),
+                error,
+            },
+        )?;
         let (specs, models): (Vec<_>, Vec<_>) = prepared.into_iter().unzip();
         let client = self.collection.client();
-        let mut session = client.start_session().await.map_err(aborted)?;
-        session
-            .start_transaction()
-            .read_concern(ReadConcern::snapshot())
-            .write_concern(
-                self.collection
-                    .write_concern()
-                    .cloned()
-                    .unwrap_or_else(|| WriteConcern::builder().w(Acknowledgment::Majority).build()),
-            )
-            .await
-            .map_err(aborted)?;
+        let mut session = self.begin_atomic().await.map_err(aborted)?;
         let result = client
             .bulk_write(models)
             .ordered(true)
@@ -65,12 +48,12 @@ where
             Err(error) => {
                 // No commit was requested; a failed abort cannot commit these writes.
                 let _ = session.abort_transaction().await;
-                return Err(operation_error(error));
+                return Err(operation_error(error, 0));
             }
         };
         let report = BulkReport::from_result(Ok(result));
         let outcomes = self
-            .resolve_writes(specs, &report, Some(&mut session))
+            .resolve_writes(&specs, &report, Some(&mut session))
             .await;
         let mut receipts = Vec::with_capacity(outcomes.len());
         for (index, outcome) in outcomes.into_iter().enumerate() {
@@ -99,7 +82,28 @@ where
     }
 }
 
-fn commit_error<T>(error: mongodb::error::Error, candidates: Vec<T>) -> AtomicError<T, MongoError> {
+impl<S> MongoStorage<S> {
+    pub(crate) async fn begin_atomic(&self) -> mongodb::error::Result<mongodb::ClientSession> {
+        let client = self.collection.client();
+        let mut session = client.start_session().await?;
+        session
+            .start_transaction()
+            .read_concern(ReadConcern::snapshot())
+            .write_concern(
+                self.collection
+                    .write_concern()
+                    .cloned()
+                    .unwrap_or_else(|| WriteConcern::builder().w(Acknowledgment::Majority).build()),
+            )
+            .await?;
+        Ok(session)
+    }
+}
+
+pub fn commit_error<T>(
+    error: mongodb::error::Error,
+    candidates: Vec<T>,
+) -> AtomicError<T, MongoError> {
     let definitely_aborted = !error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT)
         && (error.contains_label(TRANSIENT_TRANSACTION_ERROR)
             || matches!(error.kind.as_ref(), ErrorKind::Command(command) if command.code == 251));
@@ -113,7 +117,7 @@ fn commit_error<T>(error: mongodb::error::Error, candidates: Vec<T>) -> AtomicEr
     }
 }
 
-fn aborted<T>(error: mongodb::error::Error) -> AtomicError<T, MongoError> {
+pub fn aborted<T>(error: mongodb::error::Error) -> AtomicError<T, MongoError> {
     let error = match error.kind.as_ref() {
         ErrorKind::Command(command) if command.code == 20 => {
             Error::Unsupported("atomic batches require a MongoDB replica set or sharded cluster")
@@ -123,12 +127,15 @@ fn aborted<T>(error: mongodb::error::Error) -> AtomicError<T, MongoError> {
     AtomicError::Aborted { index: None, error }
 }
 
-fn operation_error<T>(error: mongodb::error::Error) -> AtomicError<T, MongoError> {
+pub fn operation_error<T>(
+    error: mongodb::error::Error,
+    offset: usize,
+) -> AtomicError<T, MongoError> {
     if let ErrorKind::BulkWrite(details) = error.kind.as_ref()
         && let Some((&index, failure)) = details.write_errors.iter().min_by_key(|(index, _)| *index)
     {
         return AtomicError::Aborted {
-            index: Some(index),
+            index: offset.checked_add(index),
             error: write_error(ErrorKind::Write(WriteFailure::WriteError(failure.clone())).into()),
         };
     }

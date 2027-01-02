@@ -20,11 +20,15 @@ pub struct MongoQuery {
     pub sort: Document,
 }
 
-/// Backend mapping for a hand-written schema. Core service definitions remain database-independent.
+/// Backend mapping for a service schema. Core service definitions remain database-independent.
 pub trait MongoSchema: Service + Sized {
     const COLLECTION: &'static str;
 
-    fn query(filter: Self::Filter, order: Self::Order, after: Option<Self::Cursor>) -> MongoQuery;
+    fn query(
+        filter: Self::Filter,
+        order: Self::Order,
+        after: Option<Self::Cursor>,
+    ) -> Result<MongoQuery, MongoError>;
     fn cursor(record: &ServiceRecord<Self>) -> Self::Cursor;
 
     #[must_use]
@@ -127,7 +131,7 @@ where
             .checked_add(1)
             .and_then(|value| i64::try_from(value).ok())
             .ok_or_else(|| Error::Validation(ValidationError("page limit is too large".into())))?;
-        let query = S::query(query.filter, query.order, query.after);
+        let query = S::query(query.filter, query.order, query.after).map_err(Error::Storage)?;
         if query.sort.is_empty() {
             return Err(Error::Validation(ValidationError(
                 "pagination requires a sort order".into(),

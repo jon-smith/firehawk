@@ -26,6 +26,8 @@ pub enum Error<E> {
         expected: Revision,
     },
     RevisionExhausted,
+    PublicationUnavailable,
+    PublicationFailed,
     Unsupported(&'static str),
     Storage(E),
 }
@@ -47,6 +49,10 @@ impl<E: fmt::Display> fmt::Display for Error<E> {
                 expected.get()
             ),
             Self::RevisionExhausted => formatter.write_str("record revision is exhausted"),
+            Self::PublicationUnavailable => {
+                formatter.write_str("subscription publication is unavailable")
+            }
+            Self::PublicationFailed => formatter.write_str("subscription publication task failed"),
             Self::Unsupported(capability) => {
                 write!(formatter, "unsupported capability: {capability}")
             }
